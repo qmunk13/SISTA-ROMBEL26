@@ -1,0 +1,1311 @@
+00:15:28.238
+System
+Build
+ Render Start 
+00:15:28.788
+Backend
+Log
+ Starting build...
+  $ vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs
+  vite v6.4.2 building for production...
+  transforming...
+  ✓ 3151 modules transformed. 
+00:15:28.867
+Backend
+Log
+ CONNECTED 
+00:15:28.867
+Backend
+Log
+ rendering chunks... 
+00:15:31.607
+System
+Build
+ Render End 
+00:15:31.841
+App
+Debug
+ [vite] connecting... 
+00:15:31.863
+Backend
+Log
+ computing gzip size... 
+00:15:32.117
+Backend
+Log
+ dist/registerSW.js                                  0.13 kB 
+00:15:32.117
+Backend
+Log
+ dist/manifest.webmanifest                           0.41 kB 
+00:15:32.117
+Backend
+Log
+ dist/index.html                                     1.77 kB │ gzip:   0.64 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/index-CxKBiEgW.css                    319.32 kB │ gzip:  36.00 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/curriculumDriveCatalog-BAkpdk3m.js      3.97 kB │ gzip:   1.43 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/cbtMonitorHelper-Ca8P0Qk4.js           14.09 kB │ gzip:   4.89 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/MadingBeritaPage-ClTzTp0w.js           17.55 kB │ gzip:   4.38 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/PengajuanIzinPortal-CIb1iwkg.js        18.00 kB │ gzip:   5.50 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/WhatsAppPage-DxGGP4vf.js               20.37 kB │ gzip:   5.92 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/purify.es-DedTAGkB.js                  29.05 kB │ gzip:  11.18 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/SilabusMateriPage-FJj0qkQF.js          29.61 kB │ gzip:   6.90 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/PortalSpmbApplicant-FiaxIfRD.js        32.92 kB │ gzip:   8.31 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/EkskulPage-VMuDaVAz.js                 34.08 kB │ gzip:   6.78 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/PerpustakaanPage-Dcnrn7CJ.js           35.39 kB │ gzip:   8.10 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/jenisTugasData-CxvbQlQL.js             46.92 kB │ gzip:  13.78 kB 
+00:15:32.117
+Backend
+Log
+ dist/assets/PortalOrangTua-DGt3HLEC.js             60.36 kB │ gzip:  12.50 kB 
+00:15:32.117
+Backend
+Log
+ ✓ built in 31.19s 
+00:15:32.117
+Backend
+Log
+ (!) Some chunks are larger than 2500 kB after minification. Consider: 
+00:15:32.117
+Backend
+Log
+ - Using dynamic import() to code-split the application 
+00:15:32.117
+Backend
+Log
+ - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks 
+00:15:32.117
+Backend
+Log
+ - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit. 
+00:15:33.085
+Backend
+Log
+ Browserslist: browsers data (caniuse-lite) is 6 months old. Please run: 
+00:15:33.085
+Backend
+Log
+ npx update-browserslist-db@latest 
+00:15:33.085
+Backend
+Log
+ Why you should do it regularly: https://github.com/browserslist/update-db#readme 
+00:15:35.038
+Backend
+Log
+ PWA v1.3.0 
+00:15:35.038
+Backend
+Log
+ mode      generateSW 
+00:15:35.038
+Backend
+Log
+ precache  39 entries (8449.81 KiB) 
+00:15:35.038
+Backend
+Log
+ files generated 
+00:15:35.038
+Backend
+Log
+ dist/sw.js 
+00:15:35.038
+Backend
+Log
+ dist/workbox-9c191d2f.js 
+00:15:35.658
+Backend
+Log
+ dist/server.cjs      227.5kb 
+00:15:35.658
+Backend
+Log
+ dist/server.cjs.map  495.6kb 
+00:15:35.658
+Backend
+Log
+ ⚡ Done in 47ms 
+00:15:35.658
+Backend
+Log
+ Build successful. 
+00:24:15.791
+Backend
+Log
+ CONNECTED 
+00:28:56.142
+Backend
+Log
+ CONNECTED 
+03:12:16.459
+Backend
+Log
+ CONNECTED 
+03:12:25.524
+Backend
+Log
+ Installing node_modules... 
+03:12:25.524
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:12:25.524
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [60.00ms] 
+03:12:25.524
+Backend
+Log
+ Dependency installation finished. 
+03:12:25.826
+Backend
+Log
+ Server restarting... 
+03:12:25.826
+Backend
+Log
+ Server stopped. 
+03:12:25.826
+Backend
+Log
+ Server started on port 3000. 
+03:12:25.826
+Backend
+Log
+ Pre-warming 1 paths... 
+03:12:26.040
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:12:26.040
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:12:26.935
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:12:26.936
+Backend
+Log
+ ^ 
+03:12:26.936
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:12:26.936
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:12:26.936
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:12:26.936
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:12:26.936
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859945994:2:3744) 
+03:12:26.936
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859945994:2:4237) 
+03:12:26.936
+Backend
+Log
+ at async resolve (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859945994:2:5355) 
+03:12:26.936
+Backend
+Log
+ at async nextResolve (node:internal/modules/esm/hooks:748:22) 
+03:12:28.452
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:12:28.823
+Backend
+Log
+ Installing node_modules... 
+03:12:28.824
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:12:28.824
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [32.00ms] 
+03:12:28.824
+Backend
+Log
+ Dependency installation finished. 
+03:12:29.096
+Backend
+Log
+ Server started on port 3000. 
+03:12:29.096
+Backend
+Log
+ Pre-warming 1 paths... 
+03:12:29.300
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:12:29.300
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:12:29.779
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:12:29.779
+Backend
+Log
+ ^ 
+03:12:29.779
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:12:29.779
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:12:29.779
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:12:29.779
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:12:29.779
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859949238:2:3744) 
+03:12:29.779
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859949238:2:4237) 
+03:12:29.779
+Backend
+Log
+ at async resolve (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859949238:2:5355) 
+03:12:29.779
+Backend
+Log
+ at async nextResolve (node:internal/modules/esm/hooks:748:22) 
+03:12:29.779
+Backend
+Log
+ at async Hooks.resolve (node:internal/modules/esm/hooks:240:24) 
+03:12:29.779
+Backend
+Log
+ at async handleMessage (node:internal/modules/esm/worker:199:18) { 
+03:12:30.424
+Backend
+Log
+ Starting build... 
+03:12:30.424
+Backend
+Log
+ $ vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs 
+03:12:30.952
+Backend
+Log
+ vite v6.4.2 building for production... 
+03:12:30.952
+Backend
+Log
+ transforming... 
+03:12:34.008
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:12:36.192
+Backend
+Log
+ ✓ 2399 modules transformed. 
+03:12:36.194
+Backend
+Log
+ Could not resolve "../../lib/browserSheetGateway" from "src/components/keuangan/DashboardKeuanganTab.tsx" 
+03:12:36.194
+Backend
+Log
+ Could not resolve "../../lib/browserSheetGateway" from "src/components/keuangan/DashboardKeuanganTab.tsx" 
+03:12:36.194
+Backend
+Log
+ file: /app/applet/src/components/keuangan/DashboardKeuanganTab.tsx 
+03:12:36.194
+Backend
+Log
+ at getRollupError (file:///app/applet/node_modules/rollup/dist/es/shared/parseAst.js:406:41) 
+03:12:36.194
+Backend
+Log
+ at file:///app/applet/node_modules/rollup/dist/es/shared/node-entry.js:23883:39 
+03:12:36.194
+Backend
+Log
+ at async catchUnfinishedHookActions (file:///app/applet/node_modules/rollup/dist/es/shared/node-entry.js:23341:16) 
+03:12:36.194
+Backend
+Log
+ at async rollupInternal (file:///app/applet/node_modules/rollup/dist/es/shared/node-entry.js:23866:5) 
+03:12:36.194
+Backend
+Log
+ at async buildEnvironment (file:///app/applet/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:46260:14) 
+03:12:38.389
+Backend
+Log
+ Installing node_modules... 
+03:12:38.389
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:12:38.389
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [34.00ms] 
+03:12:38.389
+Backend
+Log
+ Dependency installation finished. 
+03:12:38.643
+Backend
+Log
+ Server restarting... 
+03:12:38.643
+Backend
+Log
+ Server started on port 3000. 
+03:12:38.643
+Backend
+Log
+ Pre-warming 1 paths... 
+03:12:38.833
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:12:38.833
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:12:39.336
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:12:39.337
+Backend
+Log
+ ^ 
+03:12:39.337
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:12:39.337
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:12:39.337
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:12:39.337
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:12:39.337
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859958800:2:3744) 
+03:12:39.337
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859958800:2:4237) 
+03:12:39.337
+Backend
+Log
+ at async resolve (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859958800:2:5355) 
+03:12:39.337
+Backend
+Log
+ at async nextResolve (node:internal/modules/esm/hooks:748:22) 
+03:12:39.337
+Backend
+Log
+ at async Hooks.resolve (node:internal/modules/esm/hooks:240:24) 
+03:12:39.337
+Backend
+Log
+ at async handleMessage (node:internal/modules/esm/worker:199:18) { 
+03:12:54.757
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:12:54.990
+Backend
+Log
+ Installing node_modules... 
+03:12:54.990
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:12:54.990
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [34.00ms] 
+03:12:54.990
+Backend
+Log
+ Dependency installation finished. 
+03:12:55.240
+Backend
+Log
+ Server started on port 3000. 
+03:12:55.240
+Backend
+Log
+ Pre-warming 1 paths... 
+03:12:55.421
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:12:55.421
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:12:55.902
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:12:55.902
+Backend
+Log
+ ^ 
+03:12:55.902
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:12:55.902
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:12:55.902
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:12:55.902
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:12:55.902
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859975372:2:3744) 
+03:12:55.902
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859975372:2:4237) 
+03:12:55.902
+Backend
+Log
+ at async resolve (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859975372:2:5355) 
+03:12:55.902
+Backend
+Log
+ at async nextResolve (node:internal/modules/esm/hooks:748:22) 
+03:12:55.902
+Backend
+Log
+ at async Hooks.resolve (node:internal/modules/esm/hooks:240:24) 
+03:12:55.902
+Backend
+Log
+ at async handleMessage (node:internal/modules/esm/worker:199:18) { 
+03:12:56.874
+Backend
+Log
+ Installing node_modules... 
+03:12:56.874
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:12:56.874
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [32.00ms] 
+03:12:56.874
+Backend
+Log
+ Dependency installation finished. 
+03:12:57.137
+Backend
+Log
+ Server restarting... 
+03:12:57.137
+Backend
+Log
+ Server started on port 3000. 
+03:12:57.137
+Backend
+Log
+ Pre-warming 1 paths... 
+03:12:57.356
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:12:57.356
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:12:57.837
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:12:57.837
+Backend
+Log
+ ^ 
+03:12:57.837
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:12:57.837
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:12:57.837
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:12:57.837
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:12:57.837
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859977270:2:3744) 
+03:12:57.837
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859977270:2:4237) 
+03:12:58.677
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:12:58.924
+Backend
+Log
+ Installing node_modules... 
+03:12:58.925
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:12:58.925
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [32.00ms] 
+03:12:58.925
+Backend
+Log
+ Dependency installation finished. 
+03:12:59.160
+Backend
+Log
+ Server started on port 3000. 
+03:12:59.161
+Backend
+Log
+ Pre-warming 1 paths... 
+03:12:59.355
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:12:59.355
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:12:59.809
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:12:59.809
+Backend
+Log
+ ^ 
+03:12:59.809
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:12:59.809
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:12:59.809
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:12:59.809
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:12:59.809
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859979293:2:3744) 
+03:12:59.809
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859979293:2:4237) 
+03:12:59.809
+Backend
+Log
+ at async resolve (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859979293:2:5355) 
+03:12:59.809
+Backend
+Log
+ at async nextResolve (node:internal/modules/esm/hooks:748:22) 
+03:12:59.809
+Backend
+Log
+ at async Hooks.resolve (node:internal/modules/esm/hooks:240:24) 
+03:13:03.069
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:13:03.404
+Backend
+Log
+ Installing node_modules... 
+03:13:03.404
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:13:03.404
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [49.00ms] 
+03:13:03.404
+Backend
+Log
+ Dependency installation finished. 
+03:13:03.705
+Backend
+Log
+ Server started on port 3000. 
+03:13:03.705
+Backend
+Log
+ Pre-warming 1 paths... 
+03:13:03.888
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:13:03.888
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:13:04.357
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:13:04.358
+Backend
+Log
+ ^ 
+03:13:04.358
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:13:04.358
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:13:04.358
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:13:04.358
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:13:04.358
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859983847:2:3744) 
+03:13:04.358
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859983847:2:4237) 
+03:13:05.076
+Backend
+Log
+ Starting build... 
+03:13:05.076
+Backend
+Log
+ $ vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs 
+03:13:05.601
+Backend
+Log
+ vite v6.4.2 building for production... 
+03:13:05.602
+Backend
+Log
+ transforming... 
+03:13:06.988
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:13:11.953
+Backend
+Log
+ ✓ 2570 modules transformed. 
+03:13:11.954
+Backend
+Log
+ Could not resolve "../../lib/browserSheetGateway" from "src/components/keuangan/DashboardKeuanganTab.tsx" 
+03:13:11.954
+Backend
+Log
+ Could not resolve "../../lib/browserSheetGateway" from "src/components/keuangan/DashboardKeuanganTab.tsx" 
+03:13:11.954
+Backend
+Log
+ file: /app/applet/src/components/keuangan/DashboardKeuanganTab.tsx 
+03:13:11.954
+Backend
+Log
+ at getRollupError (file:///app/applet/node_modules/rollup/dist/es/shared/parseAst.js:406:41) 
+03:13:11.954
+Backend
+Log
+ at file:///app/applet/node_modules/rollup/dist/es/shared/node-entry.js:23883:39 
+03:13:11.954
+Backend
+Log
+ at async catchUnfinishedHookActions (file:///app/applet/node_modules/rollup/dist/es/shared/node-entry.js:23341:16) 
+03:13:11.954
+Backend
+Log
+ at async rollupInternal (file:///app/applet/node_modules/rollup/dist/es/shared/node-entry.js:23866:5) 
+03:13:11.954
+Backend
+Log
+ at async buildEnvironment (file:///app/applet/node_modules/vite/dist/node/chunks/dep-Dq2t6Dq0.js:46260:14) 
+03:13:11.954
+Backend
+Log
+ Installing node_modules... 
+03:13:11.954
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:13:12.090
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [47.00ms] 
+03:13:12.090
+Backend
+Log
+ Dependency installation finished. 
+03:13:12.303
+Backend
+Log
+ Server restarting... 
+03:13:12.303
+Backend
+Log
+ Server started on port 3000. 
+03:13:12.303
+Backend
+Log
+ Pre-warming 1 paths... 
+03:13:12.468
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:13:12.535
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:13:12.970
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:13:12.970
+Backend
+Log
+ ^ 
+03:13:12.970
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:13:12.970
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:13:12.970
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:13:12.970
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:13:12.970
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859992442:2:3744) 
+03:13:12.970
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794859992442:2:4237) 
+03:44:11.078
+Backend
+Log
+ CONNECTED 
+03:44:14.681
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:44:15.114
+Backend
+Log
+ Installing node_modules... 
+03:44:15.115
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:44:15.115
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [34.00ms] 
+03:44:15.115
+Backend
+Log
+ Dependency installation finished. 
+03:44:15.359
+Backend
+Log
+ Server restarting... 
+03:44:15.359
+Backend
+Log
+ Server started on port 3000. 
+03:44:15.359
+Backend
+Log
+ Pre-warming 1 paths... 
+03:44:15.541
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:44:15.595
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:44:16.004
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:44:16.004
+Backend
+Log
+ ^ 
+03:44:16.004
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:44:16.004
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:44:16.004
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:44:16.004
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:44:16.004
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861855512:2:3744) 
+03:44:16.004
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861855512:2:4237) 
+03:44:32.649
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:44:33.114
+Backend
+Log
+ Installing node_modules... 
+03:44:33.114
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:44:33.114
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [32.00ms] 
+03:44:33.114
+Backend
+Log
+ Dependency installation finished. 
+03:44:33.358
+Backend
+Log
+ Server restarting... 
+03:44:33.359
+Backend
+Log
+ Server started on port 3000. 
+03:44:33.359
+Backend
+Log
+ Pre-warming 1 paths... 
+03:44:33.566
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:44:33.567
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:44:34.034
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:44:34.035
+Backend
+Log
+ ^ 
+03:44:34.035
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:44:34.035
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:44:34.035
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:44:34.035
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:44:34.035
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861873524:2:3744) 
+03:44:34.035
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861873524:2:4237) 
+03:44:44.425
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:44:44.904
+Backend
+Log
+ Installing node_modules... 
+03:44:44.904
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:44:44.904
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [42.00ms] 
+03:44:44.904
+Backend
+Log
+ Dependency installation finished. 
+03:44:45.171
+Backend
+Log
+ Server restarting... 
+03:44:45.171
+Backend
+Log
+ Server started on port 3000. 
+03:44:45.232
+Backend
+Log
+ Pre-warming 1 paths... 
+03:44:45.422
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:44:45.422
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:44:45.898
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:44:45.899
+Backend
+Log
+ ^ 
+03:44:45.899
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:44:45.899
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:44:45.899
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:44:45.899
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:44:45.899
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861885381:2:3744) 
+03:44:45.899
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861885381:2:4237) 
+03:44:45.899
+Backend
+Log
+ at async resolve (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861885381:2:5355) 
+03:44:45.899
+Backend
+Log
+ at async nextResolve (node:internal/modules/esm/hooks:748:22) 
+03:44:45.899
+Backend
+Log
+ at async Hooks.resolve (node:internal/modules/esm/hooks:240:24) 
+03:44:45.899
+Backend
+Log
+ at async handleMessage (node:internal/modules/esm/worker:199:18) { 
+03:44:55.395
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:44:55.858
+Backend
+Log
+ Installing node_modules... 
+03:44:55.913
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:44:55.913
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [34.00ms] 
+03:44:55.913
+Backend
+Log
+ Dependency installation finished. 
+03:44:56.093
+Backend
+Log
+ Server restarting... 
+03:44:56.094
+Backend
+Log
+ Server started on port 3000. 
+03:44:56.094
+Backend
+Log
+ Pre-warming 1 paths... 
+03:44:56.343
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:44:56.343
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:44:56.824
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:44:56.824
+Backend
+Log
+ ^ 
+03:44:56.824
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:44:56.824
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:44:56.824
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:44:56.824
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:44:56.824
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861896310:2:3744) 
+03:44:56.824
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861896310:2:4237) 
+03:45:11.095
+Backend
+Log
+ Environment variables updated. Dev server not running. 
+03:45:11.607
+Backend
+Log
+ Installing node_modules... 
+03:45:11.607
+Backend
+Log
+ bun install v1.4.4 (38afee6c8) 
+03:45:11.607
+Backend
+Log
+ Checked 653 installs across 774 packages (no changes) [33.00ms] 
+03:45:11.607
+Backend
+Log
+ Dependency installation finished. 
+03:45:11.891
+Backend
+Log
+ Server restarting... 
+03:45:11.892
+Backend
+Log
+ Server started on port 3000. 
+03:45:11.892
+Backend
+Log
+ Pre-warming 1 paths... 
+03:45:12.064
+Backend
+Log
+ > react-example@0.0.0 dev 
+03:45:12.064
+Backend
+Log
+ > tsx server.ts --port 3000 --host 0.0.0.0 
+03:45:12.540
+Backend
+Log
+ node:internal/modules/run_main:123 
+03:45:12.541
+Backend
+Log
+ ^ 
+03:45:12.541
+Backend
+Log
+ at finalizeResolution (node:internal/modules/esm/resolve:275:11) 
+03:45:12.541
+Backend
+Log
+ at moduleResolve (node:internal/modules/esm/resolve:861:10) 
+03:45:12.541
+Backend
+Log
+ at defaultResolve (node:internal/modules/esm/resolve:985:11) 
+03:45:12.541
+Backend
+Log
+ at nextResolve (node:internal/modules/esm/hooks:748:28) 
+03:45:12.541
+Backend
+Log
+ at resolveBase (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861912027:2:3744) 
+03:45:12.541
+Backend
+Log
+ at async resolveDirectory (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861912027:2:4237) 
+03:45:12.541
+Backend
+Log
+ at async resolve (file:///app/applet/node_modules/tsx/dist/esm/index.mjs?1794861912027:2:5355) 
+03:45:12.541
+Backend
+Log
+ at async nextResolve (node:internal/modules/esm/hooks:748:22) 
+03:45:12.541
+Backend
+Log
+ at async Hooks.resolve (node:internal/modules/esm/hooks:240:24) 
+03:45:12.541
+Backend
+Log
+ at async handleMessage (node:internal/modules/esm/worker:199:18) { 
+03:45:18.929
+App
+Warning
+ Backend server settings save warning:
+  TypeError: Failed to fetch
+    at fetch (https://ais-dev-arwpfultxlll5tzyc4cfw6-538846203813.asia-southeast1.run.app/_aistudio-iframe.js?v=1f94f900:144:14)
+    at async handleSave (https://ais-dev-arwpfultxlll5tzyc4cfw6-538846203813.asia-southeast1.run.app/src/pages/Settings.tsx:267:7) 

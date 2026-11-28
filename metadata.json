@@ -1,0 +1,11 @@
+{
+  "name": "SISTA ROMBEL",
+  "description": "SISTA ROMBEL - Sistem Informasi Manajemen Pendidikan Terpadu Rombel KTCT Tambora dengan 35 Modul Enterprise terintegrasi Google Spreadsheet.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

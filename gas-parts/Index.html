@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#4f46e5" />
+    <meta name="description" content="SISTA ROMBEL - Sistem Informasi Manajemen Pendidikan Terpadu Rombel KTCT Tambora dengan 35 Modul Enterprise terintegrasi Google Spreadsheet." />
+    <meta property="og:title" content="SISTA ROMBEL" />
+    <meta property="og:description" content="SISTA ROMBEL - Sistem Informasi Manajemen Pendidikan Terpadu Rombel KTCT Tambora dengan 35 Modul Enterprise terintegrasi Google Spreadsheet." />
+    <link rel="icon" type="image/png" href="./logo-rombel.png" />
+    <title>SISTA ROMBEL</title>
+        <?!= include('CSS'); ?>
+  </head>
+  <body>
+    <div id="root"></div>
+      <script type="text/javascript">window.__GAS_WEBAPP_URL__ = "<?= WEBAPP_URL ?>"; window.__GAS_INITIAL_PAGE__ = "<?= typeof INITIAL_PAGE !== 'undefined' ? INITIAL_PAGE : '' ?>";</script>
+    <?!= include('JS_Part1'); ?>
+    <?!= include('JS_Part2'); ?>
+    <?!= include('JS_Part3'); ?>
+    <?!= include('JS_Part4'); ?>
+    <?!= include('JS_Part5'); ?>
+    <?!= include('JS_Part6'); ?>
+    <?!= include('JS_Part7'); ?>
+    <?!= include('JS_Part8'); ?>
+    <?!= include('JS_Part9'); ?>
+    <?!= include('JS_Part10'); ?>
+    <?!= include('JS_Part11'); ?>
+    <script type="text/javascript">
+      (function(){
+        var code = [];
+        for (var i = 1; i <= 11; i++) {
+          var el = document.getElementById('__gas_part_' + i);
+          if (el) { code.push(el.textContent || ''); el.parentNode && el.parentNode.removeChild(el); }
+        }
+        var s = document.createElement('script');
+        s.type = 'text/javascript';
+        s.text = code.join('');
+        document.body.appendChild(s);
+      })();
+    </script>
+  </body>
+</html>
+

@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+*.tar.gz
+*.zip
+backup_*
+backup/
+.clasprc.json
+settings-db.json
