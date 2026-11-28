@@ -348,10 +348,10 @@ export default function Login({ onOpenPublicPortal }: LoginProps) {
 
           {/* Judul & Keterangan */}
           <h1 className="text-2xl sm:text-3xl font-black text-white tracking-wider">
-            ASTS
+            ASAS
           </h1>
           <p className="text-xs sm:text-sm font-semibold text-purple-200 mt-1">
-            Asesmen Sumatif Tengah Semester
+            Asesmen Sumatif Akhir Semester
           </p>
           <p className="text-[11px] sm:text-xs font-medium text-purple-300/80 mt-0.5 mb-6">
             Semester Ganjil Tahun Ajaran {tahunPelajaran}
