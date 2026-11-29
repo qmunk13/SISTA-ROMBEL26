@@ -20,6 +20,7 @@ import {
   isTokenRowDeleted
 } from '../services/cbtQuestionDirectService';
 import { stripQuestionTopicPrefix } from './penugasanScoring';
+import { mergeRemoteWithLocalCbtResults } from '../services/cbtSubmissionService';
 
 export { deduplicateBankSoalPackages };
 
@@ -520,9 +521,11 @@ export async function pullCbtDataFromGoogleSheets(): Promise<CbtPullResult> {
 
     // 6. Simpan Sheet HASIL_UJIAN & LOG_UJIAN
     if (resHasil && resHasil.success && Array.isArray(resHasil.data)) {
-      db.set('cbt_exam_results', resHasil.data, { skipPush: true });
-      db.set('hasil_ujian', resHasil.data, { skipPush: true });
-      totalHasil = resHasil.data.length;
+      const mergedHasil = mergeRemoteWithLocalCbtResults(resHasil.data);
+      db.set('cbt_results', mergedHasil, { skipPush: true });
+      db.set('cbt_exam_results', mergedHasil, { skipPush: true });
+      db.set('hasil_ujian', mergedHasil, { skipPush: true });
+      totalHasil = mergedHasil.length;
     }
 
     if (resLog && resLog.success && Array.isArray(resLog.data)) {

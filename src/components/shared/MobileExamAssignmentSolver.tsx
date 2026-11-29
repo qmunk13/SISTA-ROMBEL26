@@ -42,12 +42,17 @@ import {
   clearLocalDraft,
   syncDraftToServer,
   enqueueOfflineSubmission,
+  getOfflineSubmissionQueue,
   registerOfflineReconnectSync,
   gradeAllEssaysAndSummarize,
   submitPenugasanComplete,
   DraftSyncState
 } from '../../services/examDraftSyncService';
-import { submitCbtExamResult } from '../../services/cbtSubmissionService';
+import {
+  submitCbtExamResult,
+  persistCbtResultLocally,
+  getRecentLocalCbtResults
+} from '../../services/cbtSubmissionService';
 import { recordCbtHeartbeat, recordCbtViolation } from '../../utils/cbtMonitorHelper';
 import { db } from '../../data/db';
 
@@ -173,6 +178,137 @@ export default function MobileExamAssignmentSolver({
       TIPE: (q.TIPE as SoalType) || 'PG'
     }));
   }, [questions]);
+
+  // Guard: deteksi apakah siswa sudah pernah menyelesaikan ujian CBT ini (local db, cache, antrean offline, atau log selesai)
+  const existingCbtCompletion = useMemo(() => {
+    if (!isOpen || mode !== 'cbt' || isPreview) return null;
+
+    const expandVariants = (val: any): string[] => {
+      const s = String(val || '').trim().toLowerCase();
+      if (!s || s === '-') return [];
+      const out = [s];
+      if (s.startsWith('jdw-')) out.push(s.replace(/^jdw-/, 'ses-'));
+      if (s.startsWith('ses-')) out.push(s.replace(/^ses-/, 'jdw-'));
+      return out;
+    };
+
+    const targetIds = new Set<string>([
+      ...expandVariants(examId),
+      ...expandVariants(examMeta?.UjianID),
+      ...expandVariants(examMeta?.ujianId),
+      ...expandVariants(examMeta?.idJadwal),
+      ...expandVariants(examMeta?.IdJadwal),
+      ...expandVariants(examMeta?.bankSoalId),
+      ...expandVariants(examMeta?.BankSoalID)
+    ]);
+    const targetTitles = new Set<string>(
+      [examTitle, examMeta?.namaUjian, examMeta?.NamaUjian, examMeta?.judul]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const cleanDigits = (v: any) => String(v || '').replace(/^'+/, '').replace(/\D/g, '').trim();
+    const sNisn = cleanDigits(studentNisn);
+    const sIdClean = String(studentId || '').replace(/^SIS_/, '').trim().toLowerCase();
+    const sIdDigits = cleanDigits(sIdClean);
+    const sName = String(studentName || '').trim().toLowerCase();
+
+    const matchesStudent = (row: any): boolean => {
+      if (!row) return false;
+      const rNisn = cleanDigits(row.NISN || row.nisn);
+      if (sNisn.length >= 6 && rNisn.length >= 6) {
+        return sNisn === rNisn;
+      }
+      const rSiswaId = String(row.SiswaID || row.siswaId || row.studentId || '').replace(/^SIS_/, '').trim().toLowerCase();
+      const rSiswaDigits = cleanDigits(rSiswaId);
+      if (rSiswaId && sIdClean && (rSiswaId === sIdClean || (rSiswaDigits && sIdDigits && rSiswaDigits === sIdDigits))) {
+        return true;
+      }
+      const rName = String(row.NamaSiswa || row.namaSiswa || row.name || row.nama || '').trim().toLowerCase();
+      return Boolean(sName && rName && sName === rName);
+    };
+
+    const matchesExam = (row: any): boolean => {
+      if (!row) return false;
+      const rowIds = [
+        ...expandVariants(row.UjianID),
+        ...expandVariants(row.ujianId),
+        ...expandVariants(row.idUjian),
+        ...expandVariants(row.examId),
+        ...expandVariants(row.IdJadwal),
+        ...expandVariants(row.idJadwal),
+        ...expandVariants(row.BankSoalID),
+        ...expandVariants(row.bankSoalId)
+      ];
+      if (rowIds.some((id) => targetIds.has(id))) return true;
+      const rowTitle = String(row.NamaUjian || row.namaUjian || row.examName || row.judul || '').trim().toLowerCase();
+      if (rowIds.length === 0 && rowTitle && targetTitles.has(rowTitle)) return true;
+      return false;
+    };
+
+    const queuedCbt = getOfflineSubmissionQueue()
+      .filter((q) => q.mode === 'cbt' && q.payload)
+      .map((q) => q.payload);
+
+    const hasilSources = [
+      ...((db.get('hasil_ujian') as any[]) || []),
+      ...((db.get('cbt_exam_results') as any[]) || []),
+      ...((db.get('cbt_results') as any[]) || []),
+      ...getRecentLocalCbtResults(),
+      ...queuedCbt
+    ];
+
+    const matchedHasil = hasilSources.find((h) => {
+      if (!matchesStudent(h) || !matchesExam(h)) return false;
+      const uId = String(h.UjianID || h.idUjian || h.examId || '').toUpperCase();
+      const hId = String(h.HasilUjianID || h.id || '').toUpperCase();
+      return !h.isTugas && !h.isPenugasan && h.type !== 'PENUGASAN' && !uId.startsWith('TGS') && !hId.includes('TGS');
+    });
+
+    if (matchedHasil) {
+      return {
+        nilai: Number(matchedHasil.Nilai ?? matchedHasil.nilaiAkhir ?? matchedHasil.nilai ?? 0),
+        waktuSelesai: matchedHasil.WaktuSelesai || matchedHasil.waktuSelesai || matchedHasil.CreatedAt || '',
+        status: matchedHasil.StatusTuntas || matchedHasil.Status || matchedHasil.status || 'Selesai'
+      };
+    }
+
+    const logSources = [
+      ...((db.get('exam_logs') as any[]) || []),
+      ...((db.get('cbt_proktor_logs') as any[]) || [])
+    ];
+    const matchedLog = logSources.find((l) => {
+      const st = String(l?.Status || l?.status || '').trim().toUpperCase();
+      return st === 'SELESAI' && matchesStudent(l) && matchesExam(l);
+    });
+    if (matchedLog) {
+      return {
+        nilai: undefined,
+        waktuSelesai: matchedLog.Waktu || matchedLog.waktu || '',
+        status: 'Selesai'
+      };
+    }
+
+    const liveList = (db.get('cbt_live_monitoring') as any[]) || [];
+    const matchedLive = liveList.find((p) => {
+      return (
+        p &&
+        p.status === 'Selesai' &&
+        !p.isUnlockedByProctor &&
+        matchesStudent(p) &&
+        matchesExam({ examId: p.examId })
+      );
+    });
+    if (matchedLive) {
+      return {
+        nilai: undefined,
+        waktuSelesai: matchedLive.lastHeartbeat || '',
+        status: 'Selesai'
+      };
+    }
+
+    return null;
+  }, [isOpen, mode, isPreview, examId, examMeta, examTitle, studentNisn, studentId, studentName]);
 
   // Monitor network connectivity
   useEffect(() => {
@@ -411,6 +547,7 @@ export default function MobileExamAssignmentSolver({
             };
 
             if (!navigator.onLine) {
+              persistCbtResultLocally(cbtPayload);
               enqueueOfflineSubmission({
                 queueId: `cbt-${examId}-${studentNisn || studentId}`,
                 mode: 'cbt',
@@ -430,6 +567,17 @@ export default function MobileExamAssignmentSolver({
                 setQueuedOfflineResult(true);
               }
             }
+            recordCbtHeartbeat({
+              studentId,
+              examId,
+              name: studentName,
+              nisn: studentNisn,
+              class: studentKelas,
+              totalSoal: normalizedQuestions.length,
+              terjawab: normalizedQuestions.length,
+              sisaDetik: 0,
+              status: 'Selesai'
+            });
             clearLocalDraft('cbt', examId, studentKey);
           }
 
@@ -657,6 +805,15 @@ export default function MobileExamAssignmentSolver({
   };
 
   const handleVerifyCbtGate = () => {
+    if (existingCbtCompletion) {
+      setTokenError(
+        `Anda sudah menyelesaikan ujian ini sebelumnya${
+          existingCbtCompletion.nilai !== undefined ? ` (Nilai: ${existingCbtCompletion.nilai})` : ''
+        }. Ujian hanya dapat dikerjakan satu kali.`
+      );
+      return;
+    }
+
     const scheduleInfo = validateExamSchedule(
       { ...(examMeta || {}), allowBypass: false },
       false
@@ -699,6 +856,7 @@ export default function MobileExamAssignmentSolver({
   // =========================================================================
   if (mode === 'cbt' && !hasEnteredExam && !isPreview) {
     const scheduleInfo = validateExamSchedule({ ...(examMeta || {}), allowBypass: false }, false);
+    const isAlreadyCompleted = Boolean(existingCbtCompletion);
     return (
       <div className="fixed inset-0 z-[120] bg-slate-50 flex flex-col overflow-y-auto overflow-x-hidden">
         <header className="bg-white border-b border-slate-200 px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2.5 shrink-0">
@@ -721,7 +879,9 @@ export default function MobileExamAssignmentSolver({
           <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-7 space-y-5">
             <div className="space-y-1">
               <p className="text-sm font-semibold text-blue-700">{mapel} • Kelas {studentKelas}</p>
-              <h2 className="text-[22px] font-bold text-slate-900">Konfirmasi Mulai Ujian</h2>
+              <h2 className="text-[22px] font-bold text-slate-900">
+                {isAlreadyCompleted ? 'Ujian Sudah Diselesaikan' : 'Konfirmasi Mulai Ujian'}
+              </h2>
               <p className="text-[15px] text-slate-600">
                 Peserta: <span className="font-semibold text-slate-900">{studentName}</span>
                 {studentNisn ? ` (${studentNisn})` : ''}
@@ -739,26 +899,45 @@ export default function MobileExamAssignmentSolver({
               </div>
               <div className="col-span-2 pt-2 border-t border-slate-200">
                 <p className="text-xs font-semibold text-slate-500 uppercase">Status Jadwal (Waktu Server WIB)</p>
-                <p className={`text-[15px] font-bold mt-0.5 ${scheduleInfo.isOpen ? 'text-emerald-700' : 'text-amber-700'}`}>
-                  {serverSyncDone ? scheduleInfo.statusLabel : 'Menyinkronkan waktu server...'}
+                <p className={`text-[15px] font-bold mt-0.5 ${
+                  isAlreadyCompleted ? 'text-slate-700' : scheduleInfo.isOpen ? 'text-emerald-700' : 'text-amber-700'
+                }`}>
+                  {isAlreadyCompleted
+                    ? '🔒 Sudah Dikerjakan (Terkunci)'
+                    : serverSyncDone
+                      ? scheduleInfo.statusLabel
+                      : 'Menyinkronkan waktu server...'}
                 </p>
-                <p className="text-sm text-slate-600 mt-0.5">{scheduleInfo.detailedMessage}</p>
+                <p className="text-sm text-slate-600 mt-0.5">
+                  {isAlreadyCompleted
+                    ? `Anda telah mengumpulkan ujian ini${existingCbtCompletion?.nilai !== undefined ? ` dengan skor akhir ${existingCbtCompletion.nilai}` : ''}. Hubungi pengawas/proktor jika diperlukan buka kunci.`
+                    : scheduleInfo.detailedMessage}
+                </p>
               </div>
             </div>
 
-            {(requireToken || Boolean(examMeta?.token)) && (
-              <div className="space-y-2">
-                <label className="block text-[15px] font-semibold text-slate-800">
-                  Masukkan Token Ujian
-                </label>
-                <input
-                  type="text"
-                  value={tokenInput}
-                  onChange={(e) => setTokenInput(e.target.value.toUpperCase())}
-                  placeholder="Contoh: X7K9P2"
-                  className="w-full min-h-[52px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-lg font-bold tracking-widest uppercase focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
-                />
+            {isAlreadyCompleted ? (
+              <div className="p-4 rounded-xl bg-slate-100 border border-slate-300 text-slate-800 text-sm font-semibold flex items-start gap-2.5">
+                <Lock className="w-5 h-5 shrink-0 mt-0.5 text-slate-600" />
+                <span>
+                  Ujian ini sudah Anda selesaikan{existingCbtCompletion?.nilai !== undefined ? ` (Nilai: ${existingCbtCompletion.nilai})` : ''} dan otomatis terkunci agar tidak dapat dikerjakan ulang.
+                </span>
               </div>
+            ) : (
+              (requireToken || Boolean(examMeta?.token)) && (
+                <div className="space-y-2">
+                  <label className="block text-[15px] font-semibold text-slate-800">
+                    Masukkan Token Ujian
+                  </label>
+                  <input
+                    type="text"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value.toUpperCase())}
+                    placeholder="Contoh: X7K9P2"
+                    className="w-full min-h-[52px] px-4 rounded-xl border border-slate-300 bg-white text-slate-900 text-lg font-bold tracking-widest uppercase focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
+                  />
+                </div>
+              )
             )}
 
             {tokenError && (
@@ -771,10 +950,17 @@ export default function MobileExamAssignmentSolver({
             <button
               type="button"
               onClick={handleVerifyCbtGate}
-              disabled={!serverSyncDone || !scheduleInfo.isOpen}
-              className="w-full min-h-[52px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-[17px] font-bold transition-colors"
+              disabled={!serverSyncDone || !scheduleInfo.isOpen || isAlreadyCompleted}
+              className="w-full min-h-[52px] rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white text-[17px] font-bold transition-colors flex items-center justify-center gap-2"
             >
-              Mulai Mengerjakan Ujian
+              {isAlreadyCompleted ? (
+                <>
+                  <Lock className="w-5 h-5" />
+                  <span>Sudah Dikerjakan (Terkunci)</span>
+                </>
+              ) : (
+                <span>Mulai Mengerjakan Ujian</span>
+              )}
             </button>
           </div>
         </main>

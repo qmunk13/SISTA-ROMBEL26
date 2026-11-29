@@ -1191,38 +1191,133 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
   const rawHasil = db.get('cbt_exam_results');
   const rawCbtSyncResults = db.get('cbt_results');
   const baseHasilList = (Array.isArray(rawHasil) && rawHasil.length > 0 ? rawHasil : (Array.isArray(rawCbtSyncResults) ? rawCbtSyncResults : [])) as any[];
-  // Pastikan hasil penugasan TIDAK diekspor ke sheet HASIL_UJIAN peserta
-  const hasilList = baseHasilList.filter((h: any) => {
-    const uId = String(h.UjianID || h.idUjian || h.ujianId || h.examId || '');
-    const idH = String(h.HasilUjianID || h.id || '');
-    const name = String(h.NamaUjian || h.namaUjian || h.mapel || '').toLowerCase();
-    return !(h.isTugas || h.isPenugasan || h.type === 'PENUGASAN' || uId.startsWith('TGS') || idH.includes('TGS') || idH.includes('SUB-') || name.startsWith('tugas '));
+  // Pastikan hasil penugasan, simulasi, dan baris kosong TIDAK diekspor ke sheet HASIL_UJIAN peserta
+  const hasilMap = new Map<string, any>();
+  baseHasilList.forEach((h: any, idx: number) => {
+    if (!h || typeof h !== 'object') return;
+    const uIdRaw = String(h.UjianID || h.idUjian || h.ujianId || h.examId || h.idJadwal || '').trim();
+    const idHRaw = String(h.HasilUjianID || h.idHasil || h.id || '').trim();
+    const nameRaw = String(h.NamaUjian || h.namaUjian || h.mapel || h.Mapel || '').trim();
+    const nameLower = nameRaw.toLowerCase();
+    const uIdUpper = uIdRaw.toUpperCase();
+    const idHUpper = idHRaw.toUpperCase();
+    if (
+      h.isTugas ||
+      h.isPenugasan ||
+      h.type === 'PENUGASAN' ||
+      h.isSimulation ||
+      uIdUpper.startsWith('TGS') ||
+      uIdUpper.startsWith('PST') ||
+      uIdUpper.startsWith('SIM-') ||
+      idHUpper.includes('TGS') ||
+      idHUpper.includes('PST') ||
+      idHUpper.includes('SUB-') ||
+      idHUpper.startsWith('SIM-') ||
+      nameLower.startsWith('tugas ') ||
+      nameLower.includes('penugasan')
+    ) {
+      return;
+    }
+
+    const cleanNisn = String(h.NISN || h.nisn || h.username || '').replace(/^'+/, '').trim();
+    const rawSiswaId = String(h.SiswaID || h.siswaId || h.studentId || '').replace(/^SIS_/, '').trim();
+    const safeSiswaId = rawSiswaId && !rawSiswaId.toUpperCase().startsWith('HSL-') ? rawSiswaId : (cleanNisn || '-');
+    const namaSiswa = String(h.NamaSiswa || h.namaSiswa || h.studentName || h.nama || h.name || '').trim();
+    if (!cleanNisn && !namaSiswa && !uIdRaw) return;
+
+    const benar = Number(h.Benar ?? h.benar ?? h.jmlBenar ?? 0) || 0;
+    const salah = Number(h.Salah ?? h.salah ?? h.jmlSalah ?? 0) || 0;
+    const totalSoal = Number(h.TotalSoal ?? h.totalSoal ?? 0) || (benar + salah);
+    const kosong = Number(h.Kosong ?? h.kosong ?? h.jmlKosong ?? Math.max(0, totalSoal - (benar + salah))) || 0;
+    const nilai = Number(h.Nilai ?? h.nilaiAkhir ?? h.NilaiAkhir ?? h.nilai ?? h.score ?? 0) || 0;
+    const predikat = String(h.Predikat || h.predikat || (nilai >= 90 ? 'A' : nilai >= 80 ? 'B' : nilai >= 70 ? 'C' : 'D')).trim();
+    const waktuSelesai = String(h.WaktuSelesai || h.waktuSelesai || h.submittedAt || h.CreatedAt || h.createdAt || new Date().toISOString()).trim();
+    const createdAt = String(h.CreatedAt || h.createdAt || waktuSelesai).trim();
+    const safeUjianId = uIdRaw || '-';
+    const safeIdJadwal = String(h.IdJadwal || h.idJadwal || safeUjianId).trim() || '-';
+
+    let jawabanStr = typeof h.JawabanDetailJSON === 'string'
+      ? h.JawabanDetailJSON
+      : JSON.stringify(h.jawabanDetail || []);
+    if (jawabanStr.length > 40000) {
+      try {
+        const parsed = JSON.parse(jawabanStr);
+        if (Array.isArray(parsed)) {
+          jawabanStr = JSON.stringify(parsed.map((item: any, i: number) => ({
+            no: item?.no ?? item?.nomorSoal ?? i + 1,
+            jawabanSiswa: item?.jawabanSiswa ?? item?.jawaban ?? '',
+            kunci: item?.kunci ?? item?.kunciJawaban ?? '',
+            isCorrect: Boolean(item?.isCorrect),
+            bobot: Number(item?.bobot ?? 1) || 1
+          })));
+        }
+      } catch {}
+    }
+
+    const rowObj = {
+      HasilUjianID: idHRaw || `HSL-${Date.now()}-${idx + 1}`,
+      UjianID: safeUjianId,
+      NamaUjian: nameRaw || 'Ujian CBT',
+      SiswaID: safeSiswaId,
+      NISN: cleanNisn ? formatTextSafe(cleanNisn) : '-',
+      NamaSiswa: namaSiswa || 'Siswa',
+      Kelas: String(h.Kelas || h.kelas || h.class || '-').trim(),
+      Benar: benar,
+      Salah: salah,
+      TotalSoal: totalSoal,
+      Nilai: nilai,
+      Ranking: Number(h.Ranking || h.ranking || h.rank || 1) || 1,
+      StatusTuntas: String(h.StatusTuntas || h.statusTuntas || h.status || h.Status || (nilai >= 75 ? 'TUNTAS' : 'REMEDIAL')).trim(),
+      WaktuSelesai: waktuSelesai,
+      CreatedAt: createdAt,
+      NilaiMentah: Number(h.NilaiMentah ?? h.nilaiMentah ?? nilai) || 0,
+      Pelanggaran: Number(h.Pelanggaran ?? h.pelanggaran ?? 0) || 0,
+      Durasi: String(h.Durasi || h.durasi || '30 Menit').trim(),
+      IdJadwal: safeIdJadwal,
+      JawabanDetailJSON: jawabanStr.slice(0, 48000),
+      Kosong: kosong,
+      Predikat: predikat,
+      Penalti: Number(h.Penalti ?? h.penalti ?? 0) || 0
+    };
+
+    const studentKey = (cleanNisn && cleanNisn !== '-')
+      ? cleanNisn.toLowerCase()
+      : (safeSiswaId && safeSiswaId !== '-' ? safeSiswaId.toLowerCase() : rowObj.NamaSiswa.toLowerCase());
+    const examKey = safeUjianId !== '-' ? safeUjianId.toLowerCase() : `nama:${rowObj.NamaUjian.toLowerCase()}`;
+    const dedupeKey = `${examKey}::${studentKey}`;
+
+    const prev = hasilMap.get(dedupeKey);
+    if (!prev) {
+      hasilMap.set(dedupeKey, rowObj);
+    } else {
+      const prevTime = Date.parse(prev.WaktuSelesai || prev.CreatedAt || '') || 0;
+      const currTime = Date.parse(rowObj.WaktuSelesai || rowObj.CreatedAt || '') || 0;
+      if (currTime >= prevTime) {
+        hasilMap.set(dedupeKey, {
+          ...prev,
+          ...rowObj,
+          HasilUjianID: prev.HasilUjianID || rowObj.HasilUjianID,
+          JawabanDetailJSON: rowObj.JawabanDetailJSON && rowObj.JawabanDetailJSON !== '[]' ? rowObj.JawabanDetailJSON : prev.JawabanDetailJSON
+        });
+      }
+    }
   });
-  dataMap['HASIL_UJIAN'] = hasilList.map((h: any, idx: number) => ({
-    HasilUjianID: h.HasilUjianID || h.id || `HSL-${idx + 1}`,
-    UjianID: h.UjianID || h.idUjian || h.ujianId || '-',
-    NamaUjian: h.NamaUjian || h.namaUjian || h.mapel || 'Ujian CBT',
-    SiswaID: h.SiswaID || h.siswaId || h.id || '-',
-    NISN: formatTextSafe(String(h.NISN || h.nisn || '-').replace(/^'+/, '')),
-    NamaSiswa: h.NamaSiswa || h.namaSiswa || h.nama || 'Siswa',
-    Kelas: h.Kelas || h.kelas || '-',
-    Benar: h.Benar !== undefined ? h.Benar : (h.benar || 0),
-    Salah: h.Salah !== undefined ? h.Salah : (h.salah || 0),
-    TotalSoal: h.TotalSoal || h.totalSoal || 0,
-    Nilai: h.Nilai !== undefined ? h.Nilai : (h.nilaiAkhir || h.nilai || 0),
-    Ranking: h.Ranking || h.ranking || (idx + 1),
-    StatusTuntas: h.StatusTuntas || h.status || 'Tuntas',
-    WaktuSelesai: h.WaktuSelesai || h.waktuSelesai || new Date().toISOString(),
-    CreatedAt: h.CreatedAt || h.createdAt || new Date().toISOString(),
-    NilaiMentah: h.NilaiMentah ?? h.nilaiMentah ?? h.Nilai ?? h.nilaiAkhir ?? 0,
-    Pelanggaran: h.Pelanggaran ?? h.pelanggaran ?? 0,
-    Durasi: h.Durasi || h.durasi || '30 Menit',
-    IdJadwal: h.IdJadwal || h.idJadwal || h.UjianID || h.idUjian || '-',
-    JawabanDetailJSON: typeof h.JawabanDetailJSON === 'string' ? h.JawabanDetailJSON : JSON.stringify(h.jawabanDetail || []),
-    Kosong: h.Kosong ?? h.kosong ?? 0,
-    Predikat: h.Predikat || h.predikat || '',
-    Penalti: h.Penalti ?? h.penalti ?? 0
-  }));
+
+  const cleanHasilList = Array.from(hasilMap.values());
+  const groupedHasil = new Map<string, any[]>();
+  cleanHasilList.forEach((row) => {
+    const gk = row.UjianID !== '-' ? row.UjianID.toLowerCase() : row.NamaUjian.toLowerCase();
+    const grp = groupedHasil.get(gk) || [];
+    grp.push(row);
+    groupedHasil.set(gk, grp);
+  });
+  groupedHasil.forEach((grp) => {
+    grp.sort((a, b) => (Number(b.Nilai) || 0) - (Number(a.Nilai) || 0));
+    grp.forEach((row, rIdx) => {
+      row.Ranking = rIdx + 1;
+    });
+  });
+  dataMap['HASIL_UJIAN'] = cleanHasilList;
 
   const rawDraft = db.get('exam_drafts');
   const baseDraftList = (Array.isArray(rawDraft) && rawDraft.length > 0 ? rawDraft : (db.get('cbt_draft_answers') || [])) as any[];

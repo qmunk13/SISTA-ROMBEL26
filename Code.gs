@@ -1445,12 +1445,59 @@ function resolveRowValue(record, header) {
       } else if (cleanH === 'filename' || cleanH === 'namaberkas' || cleanH === 'namafile' || cleanH === 'judulfile') {
         var fName = record.fileName || record.FileName || record.namaBerkas || record.namaFile || record.judulFile;
         if (fName) rawVal = String(fName);
+      } else if (cleanH === 'hasilujianid' || cleanH === 'idhasil') {
+        var huId = record.HasilUjianID || record.idHasil || record.id || record.ID;
+        if (huId) rawVal = String(huId);
+      } else if (cleanH === 'ujianid' || cleanH === 'idujian') {
+        var ujId = record.UjianID || record.idUjian || record.ujianId || record.examId || record.idJadwal || record.IdJadwal;
+        if (ujId) rawVal = String(ujId);
+      } else if (cleanH === 'namaujian') {
+        var nuVal = record.NamaUjian || record.namaUjian || record.Mapel || record.mapel || record.examName;
+        if (nuVal) rawVal = String(nuVal);
+      } else if (cleanH === 'statustuntas') {
+        var stT = record.StatusTuntas || record.statusTuntas || record.status || record.Status;
+        if (stT) rawVal = String(stT);
+      } else if (cleanH === 'waktuselesai') {
+        var wsVal = record.WaktuSelesai || record.waktuSelesai || record.submittedAt || record.CreatedAt || record.createdAt;
+        if (wsVal) rawVal = String(wsVal);
+      } else if (cleanH === 'nilai' || cleanH === 'nilaiakhir') {
+        var nlVal = record.Nilai !== undefined ? record.Nilai : (record.nilaiAkhir !== undefined ? record.nilaiAkhir : (record.NilaiAkhir !== undefined ? record.NilaiAkhir : record.nilai));
+        if (nlVal !== undefined && nlVal !== null && nlVal !== '') rawVal = String(nlVal);
+      } else if (cleanH === 'nilaimentah') {
+        var nmVal = record.NilaiMentah !== undefined ? record.NilaiMentah : (record.nilaiMentah !== undefined ? record.nilaiMentah : record.Nilai);
+        if (nmVal !== undefined && nmVal !== null && nmVal !== '') rawVal = String(nmVal);
+      } else if (cleanH === 'idjadwal') {
+        var jdVal = record.IdJadwal || record.idJadwal || record.UjianID || record.idUjian || record.ujianId || record.examId;
+        if (jdVal) rawVal = String(jdVal);
+      } else if (cleanH === 'jawabandetailjson') {
+        var jdj = record.JawabanDetailJSON !== undefined ? record.JawabanDetailJSON : record.jawabanDetail;
+        if (jdj !== undefined && jdj !== null) rawVal = typeof jdj === 'object' ? JSON.stringify(jdj) : String(jdj);
       }
     }
   }
 
   if (rawVal === undefined || rawVal === null || rawVal === '') return '';
   var cleanHFinal = String(header).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  if (cleanHFinal === 'jawabandetailjson' && String(rawVal).length > 42000) {
+    try {
+      var parsedDetail = JSON.parse(String(rawVal));
+      if (Array.isArray(parsedDetail)) {
+        rawVal = JSON.stringify(parsedDetail.map(function(item, i) {
+          return {
+            no: item && (item.no !== undefined ? item.no : (item.nomorSoal !== undefined ? item.nomorSoal : i + 1)),
+            jawabanSiswa: item && (item.jawabanSiswa !== undefined ? item.jawabanSiswa : (item.jawaban || '')),
+            kunci: item && (item.kunci !== undefined ? item.kunci : (item.kunciJawaban || '')),
+            isCorrect: Boolean(item && item.isCorrect),
+            bobot: Number(item && item.bobot !== undefined ? item.bobot : 1) || 1
+          };
+        }));
+      }
+    } catch (eCompact) {}
+    if (String(rawVal).length > 48000) {
+      rawVal = String(rawVal).slice(0, 48000);
+    }
+  }
 
   if (cleanHFinal === 'rt') {
     var rtClean = String(rawVal).replace(/^RT[\s.:]*/i, '').trim();
@@ -2219,6 +2266,75 @@ function submitPembayaran(payload, idOptional) {
   }
 }
 
+function upsertCanonicalHasilUjian_(ss, shHasil, recordObj) {
+  if (!ss) return null;
+  var canonicalHeaders = [
+    'HasilUjianID', 'UjianID', 'NamaUjian', 'SiswaID', 'NISN', 'NamaSiswa', 'Kelas',
+    'Benar', 'Salah', 'TotalSoal', 'Nilai', 'Ranking', 'StatusTuntas', 'WaktuSelesai',
+    'CreatedAt', 'NilaiMentah', 'Pelanggaran', 'Durasi', 'IdJadwal', 'JawabanDetailJSON',
+    'Kosong', 'Predikat', 'Penalti'
+  ];
+  if (!shHasil) {
+    shHasil = ss.insertSheet('HASIL_UJIAN');
+  }
+  var lastCol = shHasil.getLastColumn();
+  var headers = lastCol > 0 ? shHasil.getRange(1, 1, 1, lastCol).getValues()[0] : [];
+  if (!headers || headers.length === 0 || !String(headers[0] || '').trim()) {
+    headers = canonicalHeaders.slice();
+    shHasil.getRange(1, 1, 1, headers.length).setValues([headers]);
+    shHasil.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#1e293b').setFontColor('#ffffff');
+    shHasil.setFrozenRows(1);
+  }
+
+  var cleanHeaders = headers.map(function(h) { return String(h || '').toLowerCase().replace(/[^a-z0-9]/g, ''); });
+  var idxUjian = cleanHeaders.indexOf('ujianid');
+  if (idxUjian === -1) idxUjian = cleanHeaders.indexOf('idujian');
+  var idxJadwal = cleanHeaders.indexOf('idjadwal');
+  var idxNisn = cleanHeaders.indexOf('nisn');
+  var idxSiswa = cleanHeaders.indexOf('siswaid');
+  var idxHasilId = cleanHeaders.indexOf('hasilujianid');
+  var idxCreated = cleanHeaders.indexOf('createdat');
+
+  var targetNisn = String(recordObj.NISN || recordObj.nisn || '').replace(/^'+/, '').trim();
+  var targetSiswaId = String(recordObj.SiswaID || recordObj.siswaId || '').replace(/^'+/, '').replace(/^SIS_/, '').trim();
+  var targetUjian = String(recordObj.UjianID || recordObj.idUjian || '').trim();
+  var targetJadwal = String(recordObj.IdJadwal || recordObj.idJadwal || targetUjian).trim();
+
+  var lastRow = shHasil.getLastRow();
+  var duplicateRow = -1;
+  if (lastRow > 1) {
+    var hData = shHasil.getRange(1, 1, lastRow, headers.length).getValues();
+    for (var hr = 1; hr < hData.length; hr++) {
+      var rUjian = idxUjian !== -1 ? String(hData[hr][idxUjian] || '').trim() : String(hData[hr][1] || '').trim();
+      var rJadwal = idxJadwal !== -1 ? String(hData[hr][idxJadwal] || '').trim() : '';
+      var rNisn = idxNisn !== -1 ? String(hData[hr][idxNisn] || '').replace(/^'+/, '').trim() : String(hData[hr][4] || '').replace(/^'+/, '').trim();
+      var rSiswa = idxSiswa !== -1 ? String(hData[hr][idxSiswa] || '').replace(/^'+/, '').replace(/^SIS_/, '').trim() : '';
+      var sameExam = Boolean((targetUjian && (rUjian === targetUjian || rJadwal === targetUjian)) || (targetJadwal && (rUjian === targetJadwal || rJadwal === targetJadwal)));
+      var sameStudent = Boolean((targetNisn && (rNisn === targetNisn || rSiswa === targetNisn)) || (targetSiswaId && rSiswa === targetSiswaId));
+      if (sameExam && sameStudent) {
+        duplicateRow = hr + 1;
+        if (idxHasilId !== -1 && hData[hr][idxHasilId]) {
+          recordObj.HasilUjianID = String(hData[hr][idxHasilId]).trim();
+        }
+        if (idxCreated !== -1 && hData[hr][idxCreated]) {
+          recordObj.CreatedAt = String(hData[hr][idxCreated]).trim();
+        }
+        break;
+      }
+    }
+  }
+
+  var rowValues = headers.map(function(h) {
+    return resolveRowValue(recordObj, h);
+  });
+  var rowFormats = headers.map(function() { return '@'; });
+  var targetRowNum = duplicateRow > 1 ? duplicateRow : (Math.max(1, lastRow) + 1);
+  var writeRange = shHasil.getRange(targetRowNum, 1, 1, headers.length);
+  writeRange.setNumberFormats([rowFormats]);
+  writeRange.setValues([rowValues]);
+  return recordObj.HasilUjianID;
+}
+
 /**
  * Modul CBT Ujian: Submit Hasil Ujian
  */
@@ -2230,53 +2346,42 @@ function submitHasilUjian(dataUjian) {
 
     var nowFormatted = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
     var cleanNisn = String(dataUjian.nisn || '').replace(/^'+/, '').trim();
+    var cleanSiswaId = String(dataUjian.siswaId || cleanNisn || '-').replace(/^SIS_/, '').trim();
     var ujianId = String(dataUjian.idUjian || dataUjian.ujianId || dataUjian.idJadwal || 'UJN').trim();
-    var idHasil = 'HSL-' + new Date().getTime();
+    var idHasil = String(dataUjian.idHasil || dataUjian.HasilUjianID || ('HSL-' + new Date().getTime())).trim();
+    var nilaiVal = Number(dataUjian.nilaiAkhir !== undefined ? dataUjian.nilaiAkhir : (dataUjian.nilai || 0));
+    var totalSoalVal = Number(dataUjian.totalSoal || 0);
+    var benarVal = Number(dataUjian.benar || 0);
+    var salahVal = Number(dataUjian.salah || 0);
+    var kosongVal = Number(dataUjian.kosong !== undefined ? dataUjian.kosong : Math.max(0, totalSoalVal - (benarVal + salahVal)));
+    var predikatVal = dataUjian.predikat || (nilaiVal >= 90 ? 'A' : (nilaiVal >= 80 ? 'B' : (nilaiVal >= 70 ? 'C' : 'D')));
 
-    if (shHasil) {
-      var hData = shHasil.getDataRange().getValues();
-      var duplicateRow = -1;
-      for (var hr = 1; hr < hData.length; hr++) {
-        var rowUjian = String(hData[hr][1] || '').trim();
-        var rowNisn = String(hData[hr][4] || '').replace(/^'+/, '').trim();
-        if (cleanNisn && rowNisn === cleanNisn && rowUjian === ujianId) {
-          duplicateRow = hr + 1;
-          break;
-        }
-      }
-
-      var hasilRow = [
-        idHasil,
-        ujianId,
-        dataUjian.namaUjian || dataUjian.mapel || 'Ujian CBT',
-        dataUjian.siswaId || cleanNisn,
-        cleanNisn ? "'" + cleanNisn : '',
-        dataUjian.namaSiswa || 'Siswa',
-        dataUjian.kelas || '-',
-        Number(dataUjian.benar || 0),
-        Number(dataUjian.salah || 0),
-        Number(dataUjian.totalSoal || 0),
-        Number(dataUjian.nilaiAkhir || 0),
-        1,
-        dataUjian.status || (Number(dataUjian.nilaiAkhir || 0) >= 75 ? 'Tuntas' : 'Belum Tuntas'),
-        nowFormatted,
-        nowFormatted,
-        Number(dataUjian.nilaiMentah || dataUjian.nilaiAkhir || 0),
-        Number(dataUjian.pelanggaran || 0),
-        dataUjian.durasi || '30 Menit',
-        dataUjian.idJadwal || ujianId,
-        typeof dataUjian.jawabanDetail === 'string' ? dataUjian.jawabanDetail : JSON.stringify(dataUjian.jawabanDetail || []),
-        Number(dataUjian.kosong || 0),
-        dataUjian.predikat || '',
-        Number(dataUjian.penalti || 0)
-      ];
-
-      if (duplicateRow > 1) {
-        shHasil.getRange(duplicateRow, 1, 1, hasilRow.length).setValues([hasilRow]);
-      } else {
-        shHasil.appendRow(hasilRow);
-      }
-    }
+    var hasilRecord = {
+      HasilUjianID: idHasil,
+      UjianID: ujianId,
+      NamaUjian: dataUjian.namaUjian || dataUjian.mapel || 'Ujian CBT',
+      SiswaID: cleanSiswaId || cleanNisn || '-',
+      NISN: cleanNisn ? ("'" + cleanNisn) : '-',
+      NamaSiswa: dataUjian.namaSiswa || 'Siswa',
+      Kelas: dataUjian.kelas || '-',
+      Benar: benarVal,
+      Salah: salahVal,
+      TotalSoal: totalSoalVal,
+      Nilai: nilaiVal,
+      Ranking: Number(dataUjian.ranking || 1),
+      StatusTuntas: dataUjian.status || (nilaiVal >= 75 ? 'TUNTAS' : 'REMEDIAL'),
+      WaktuSelesai: nowFormatted,
+      CreatedAt: nowFormatted,
+      NilaiMentah: Number(dataUjian.nilaiMentah !== undefined ? dataUjian.nilaiMentah : nilaiVal),
+      Pelanggaran: Number(dataUjian.pelanggaran || 0),
+      Durasi: dataUjian.durasi || '30 Menit',
+      IdJadwal: dataUjian.idJadwal || ujianId,
+      JawabanDetailJSON: typeof dataUjian.jawabanDetail === 'string' ? dataUjian.jawabanDetail : JSON.stringify(dataUjian.jawabanDetail || []),
+      Kosong: kosongVal,
+      Predikat: predikatVal,
+      Penalti: Number(dataUjian.penalti || 0)
+    };
+    idHasil = upsertCanonicalHasilUjian_(ss, shHasil, hasilRecord) || idHasil;
 
     if (shLog) {
       var lData = shLog.getDataRange().getValues();
@@ -3273,15 +3378,20 @@ function doPost(e) {
           return;
         }
 
+        var protectedMassMasterCols = ['BIAYA', 'SISWA', 'GURU', 'KELAS', 'JENJANG', 'MAPEL', 'JURUSAN', 'TAHUN_AJARAN', 'TAHUNAJARAN', 'SEMESTER', 'TAGIHAN', 'PEMBAYARAN', 'TABUNGAN', 'KAS', 'USERS', 'HASIL_UJIAN', 'NILAI', 'LOG_UJIAN', 'JAWABAN', 'DRAFT_JAWABAN'];
         var headers = lastCol > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0] : [];
         if (!headers || headers.length === 0 || !headers[0]) {
-          headers = Object.keys(rows[0]);
+          if (upperMassName === 'HASIL_UJIAN') {
+            headers = ['HasilUjianID', 'UjianID', 'NamaUjian', 'SiswaID', 'NISN', 'NamaSiswa', 'Kelas', 'Benar', 'Salah', 'TotalSoal', 'Nilai', 'Ranking', 'StatusTuntas', 'WaktuSelesai', 'CreatedAt', 'NilaiMentah', 'Pelanggaran', 'Durasi', 'IdJadwal', 'JawabanDetailJSON', 'Kosong', 'Predikat', 'Penalti'];
+          } else {
+            headers = Object.keys(rows[0]);
+          }
           sheet.appendRow(headers);
           sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#1e293b').setFontColor('#ffffff');
           sheet.setFrozenRows(1);
         } else if (String(sName || '').toUpperCase() === 'SISWA') {
           headers = ensureSiswaAnnualYearHeaders_(sheet, rows);
-        } else if (rows.length > 0 && typeof rows[0] === 'object') {
+        } else if (rows.length > 0 && typeof rows[0] === 'object' && protectedMassMasterCols.indexOf(upperMassName) === -1) {
           var existingHeadersUpper = headers.map(function(h) { return String(h || '').toUpperCase().trim(); });
           var missingKeys = Object.keys(rows[0]).filter(function(k) {
             return existingHeadersUpper.indexOf(String(k).toUpperCase().trim()) === -1;
@@ -5341,48 +5451,43 @@ function submitJawabanDanNilai(payload) {
     var nowFormatted = formatWaktuSheet(new Date(), 'yyyy-MM-dd HH:mm:ss');
     var idHasil = 'HSL-' + new Date().getTime();
 
-    // 3. Simpan ke Sheet HASIL_UJIAN
-    if (shHasil) {
-      var hDataRange = shHasil.getDataRange().getValues();
-      var targetRow = -1;
-      for (var hr = 1; hr < hDataRange.length; hr++) {
-        var existingNisn = String(hDataRange[hr][4] || hDataRange[hr][5] || '').replace(/^'+/, '').trim();
-        var existingUjian = String(hDataRange[hr][1] || '').trim();
-        if (cleanNisn && existingNisn === cleanNisn && existingUjian === idUjian) {
-          targetRow = hr + 1;
-          break;
-        }
-      }
-
-      var rowValues = [
-        idHasil,
-        idUjian,
-        payload.mapel || 'Ujian Terpadu',
-        cleanNisn,
-        "'" + cleanNisn,
-        payload.namaSiswa || 'Siswa',
-        payload.kelas || 'Kelas 4',
-        jmlBenar,
-        jmlSalah,
-        totalSoal,
-        nilaiAkhir,
-        1,
-        status,
-        nowFormatted,
-        nowFormatted,
-        nilaiMentah,
-        pelanggaran,
-        payload.durasi || '45 Menit',
-        payload.idJadwal || idUjian,
-        JSON.stringify(jawabanDetail)
-      ];
-
-      if (targetRow > 1) {
-        shHasil.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
-      } else {
-        shHasil.appendRow(rowValues);
-      }
-    }
+    // 3. Simpan ke Sheet HASIL_UJIAN (23 Kolom Kanonik dipetakan per-Header)
+    var compactJawabanDetail = jawabanDetail.map(function(jd) {
+      return {
+        no: jd.nomorSoal || jd.no || 1,
+        nomorSoal: jd.nomorSoal || jd.no || 1,
+        jawabanSiswa: jd.jawabanSiswa,
+        kunci: jd.kunci,
+        isCorrect: jd.isCorrect,
+        bobot: jd.bobot
+      };
+    });
+    var hasilCanonicalObj = {
+      HasilUjianID: idHasil,
+      UjianID: idUjian,
+      NamaUjian: payload.namaUjian || payload.mapel || 'Ujian Terpadu',
+      SiswaID: String(payload.siswaId || cleanNisn || '-').replace(/^SIS_/, '').trim(),
+      NISN: cleanNisn ? ("'" + cleanNisn) : '-',
+      NamaSiswa: payload.namaSiswa || 'Siswa',
+      Kelas: payload.kelas || 'Kelas 4',
+      Benar: jmlBenar,
+      Salah: jmlSalah,
+      TotalSoal: totalSoal,
+      Nilai: nilaiAkhir,
+      Ranking: 1,
+      StatusTuntas: status,
+      WaktuSelesai: nowFormatted,
+      CreatedAt: nowFormatted,
+      NilaiMentah: nilaiMentah,
+      Pelanggaran: pelanggaran,
+      Durasi: payload.durasi || '45 Menit',
+      IdJadwal: payload.idJadwal || idUjian,
+      JawabanDetailJSON: JSON.stringify(compactJawabanDetail),
+      Kosong: jmlKosong,
+      Predikat: predikat.charAt(0),
+      Penalti: penalti
+    };
+    idHasil = upsertCanonicalHasilUjian_(ss, shHasil, hasilCanonicalObj) || idHasil;
 
     // 4. Sinkronisasi Otomatis ke Sheet NILAI (Buku Nilai Guru & Rapor)
     if (shNilai) {

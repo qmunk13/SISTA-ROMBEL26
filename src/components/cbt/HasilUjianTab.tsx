@@ -4,7 +4,7 @@ import {
   CheckCircle2, Search, X, Award, Eye, Printer, 
   Download, FileText, BarChart3, TrendingUp, 
   HelpCircle, Check, AlertCircle, ArrowUpDown,
-  CloudDownload, RefreshCw
+  CloudDownload, RefreshCw, Wrench
 } from 'lucide-react';
 import { db } from '../../data/db';
 import { useStore } from '../../store';
@@ -75,13 +75,8 @@ function normalizeStudentResults(rawList: any[], ujianList: any[] = []): Student
     !String(r.id || r.HasilUjianID || '').startsWith('SIM-') &&
     !String(r.examId || r.UjianID || '').startsWith('SIM-')
   );
-  const sorted = [...examOnly].sort((a, b) => {
-    const scoreA = Number(a.nilai ?? a.Nilai ?? a.nilaiAkhir ?? a.score ?? 0) || 0;
-    const scoreB = Number(b.nilai ?? b.Nilai ?? b.nilaiAkhir ?? b.score ?? 0) || 0;
-    return scoreB - scoreA;
-  });
 
-  return sorted.map((r: any, idx: number) => {
+  const normalizedAll: StudentExamResult[] = examOnly.map((r: any, idx: number) => {
     const rawNilai = Number(r.nilai ?? r.Nilai ?? r.nilaiAkhir ?? r.score ?? 0);
     const nilai = Number.isFinite(rawNilai) ? rawNilai : 0;
     const rawBenar = Number(r.benar ?? r.Benar ?? 0);
@@ -146,6 +141,33 @@ function normalizeStudentResults(rawList: any[], ujianList: any[] = []): Student
       jawabanDetail
     };
   });
+
+  // Deduplikasi per (examId / mapel) + (nisn / name) agar baris ganda dari Sheet tidak menumpuk
+  const dedupedMap = new Map<string, StudentExamResult>();
+  normalizedAll.forEach((item) => {
+    const examKey = (item.examId && item.examId !== '-') ? item.examId.toLowerCase() : `mapel:${item.mapel.toLowerCase()}`;
+    const studentKey = (item.nisn && item.nisn !== '-') ? item.nisn.toLowerCase() : item.name.toLowerCase();
+    const key = `${examKey}::${studentKey}`;
+    const prev = dedupedMap.get(key);
+    if (!prev) {
+      dedupedMap.set(key, item);
+      return;
+    }
+    const prevRich = (prev.examId && prev.examId !== '-' ? 2 : 0) + (Array.isArray(prev.jawabanDetail) && prev.jawabanDetail.length > 0 ? 1 : 0);
+    const currRich = (item.examId && item.examId !== '-' ? 2 : 0) + (Array.isArray(item.jawabanDetail) && item.jawabanDetail.length > 0 ? 1 : 0);
+    const prevTime = Date.parse(prev.waktuSelesai) || 0;
+    const currTime = Date.parse(item.waktuSelesai) || 0;
+    if (currRich > prevRich || (currRich === prevRich && currTime >= prevTime)) {
+      dedupedMap.set(key, {
+        ...prev,
+        ...item,
+        jawabanDetail: (Array.isArray(item.jawabanDetail) && item.jawabanDetail.length > 0) ? item.jawabanDetail : prev.jawabanDetail
+      });
+    }
+  });
+
+  const sorted = Array.from(dedupedMap.values()).sort((a, b) => b.nilai - a.nilai);
+  return sorted.map((item, idx) => ({ ...item, rank: idx + 1 }));
 }
 
 export default function HasilUjianTab() {
@@ -159,6 +181,7 @@ export default function HasilUjianTab() {
   }, [rawUjian]);
 
   const [isPullingResults, setIsPullingResults] = useState(false);
+  const [isRepairingSheet, setIsRepairingSheet] = useState(false);
 
   const activeStudents = useMemo(() => {
     return (students || []).filter(s => matchStatusActive(s?.status));
@@ -286,6 +309,60 @@ export default function HasilUjianTab() {
       }
     } finally {
       setIsPullingResults(false);
+    }
+  };
+
+  // Rapikan & deduplikasi Sheet HASIL_UJIAN langsung di Google Spreadsheet
+  const handleRepairHasilSheet = async () => {
+    const confirmRes = await Swal.fire({
+      title: 'Rapikan Sheet HASIL_UJIAN?',
+      text: 'Sistem akan membersihkan baris duplikat/non-CBT, menyamakan 23 kolom kanonik, dan menghitung ulang ranking per ujian pada Sheet HASIL_UJIAN.',
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: 'Ya, Rapikan Sekarang',
+      cancelButtonText: 'Batal',
+      confirmButtonColor: '#059669'
+    });
+    if (!confirmRes.isConfirmed) return;
+
+    setIsRepairingSheet(true);
+    try {
+      const currentLocal = db.get('cbt_exam_results');
+      const res = await fetch('/api/cbt/repair-hasil-ujian', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spreadsheetId: settings?.spreadsheetId,
+          scriptUrl: settings?.scriptUrl,
+          fallbackRows: Array.isArray(currentLocal) ? currentLocal : []
+        })
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || 'Gagal merapikan Sheet HASIL_UJIAN');
+      }
+      const cleaned = Array.isArray(json.data) ? json.data : [];
+      db.set('cbt_exam_results', cleaned, { skipPush: true });
+      db.set('cbt_results', cleaned, { skipPush: true });
+      db.set('hasil_ujian', cleaned, { skipPush: true });
+      setResultsList(normalizeStudentResults(cleaned, ujianList));
+      window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_exam_results', skipPush: true } }));
+
+      await Swal.fire({
+        title: 'Sheet HASIL_UJIAN Dirapikan!',
+        text: json.message || `Data dirapikan menjadi ${cleaned.length} baris kanonik.`,
+        icon: 'success',
+        confirmButtonColor: '#059669'
+      });
+    } catch (err: any) {
+      await Swal.fire({
+        title: 'Gagal Merapikan Sheet',
+        text: err?.message || 'Terjadi kesalahan saat merapikan Sheet HASIL_UJIAN.',
+        icon: 'error',
+        confirmButtonColor: '#059669'
+      });
+    } finally {
+      setIsRepairingSheet(false);
     }
   };
 
@@ -437,12 +514,22 @@ export default function HasilUjianTab() {
 
           <button
             onClick={() => handlePullResultsFromSheets(false)}
-            disabled={isPullingResults}
+            disabled={isPullingResults || isRepairingSheet}
             className="px-3.5 py-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             title="Tarik data hasil ujian peserta dari Sheet HASIL_UJIAN"
           >
             {isPullingResults ? <RefreshCw size={15} className="animate-spin" /> : <CloudDownload size={15} />}
             <span>{isPullingResults ? 'Menarik...' : 'Tarik dari Sheet'}</span>
+          </button>
+
+          <button
+            onClick={handleRepairHasilSheet}
+            disabled={isRepairingSheet || isPullingResults}
+            className="px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            title="Bersihkan duplikat dan rapikan format 23 kolom pada Sheet HASIL_UJIAN"
+          >
+            {isRepairingSheet ? <RefreshCw size={15} className="animate-spin" /> : <Wrench size={15} />}
+            <span>{isRepairingSheet ? 'Merapikan...' : 'Rapikan Sheet'}</span>
           </button>
 
           <button
@@ -815,6 +902,8 @@ export default function HasilUjianTab() {
                     onClick={() => {
                       const nextScore = Math.max(0, Math.min(100, Number(overrideNilaiInput) || 0));
                       const nextStatus: 'Tuntas' | 'Remedial' = nextScore >= 75 ? 'Tuntas' : 'Remedial';
+                      const nextStatusSheet = nextScore >= 75 ? 'TUNTAS' : 'REMEDIAL';
+                      const nextPredikat = nextScore >= 90 ? 'A' : nextScore >= 80 ? 'B' : nextScore >= 70 ? 'C' : 'D';
                       const raw = (db.get('cbt_exam_results') as any[]) || [];
                       const updated = raw.map((item: any) => {
                         const itemId = String(item.id || item.HasilUjianID || '');
@@ -826,6 +915,8 @@ export default function HasilUjianTab() {
                             nilaiAkhir: nextScore,
                             status: nextStatus,
                             Status: nextStatus,
+                            StatusTuntas: nextStatusSheet,
+                            Predikat: nextPredikat,
                             statusPenilaianEsai: 'DINILAI_GURU',
                             StatusPenilaianEsai: 'DINILAI_GURU'
                           };

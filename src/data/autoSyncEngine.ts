@@ -30,6 +30,7 @@ import {
   isTokenRowDeleted
 } from '../services/cbtQuestionDirectService';
 import { generateKenaikanKelasFromStudents } from '../services/kenaikanKelasService';
+import { mergeRemoteWithLocalCbtResults } from '../services/cbtSubmissionService';
 
 export interface AutoSyncStatus {
   state: 'idle' | 'syncing' | 'success' | 'error' | 'disabled';
@@ -2093,6 +2094,17 @@ class AutoSyncEngine {
     const remoteLogUjian = sheetMap.LOG_UJIAN || sheetMap.log_ujian;
     if (Array.isArray(remoteLogUjian)) {
       const logMap = new Map<string, any>();
+      const nowLogTs = Date.now();
+      const localLogs = (db.get('exam_logs') as any[]) || [];
+      localLogs.forEach((l: any) => {
+        const status = String(l?.Status || l?.status || '').trim().toUpperCase();
+        const ts = new Date(l?.Waktu || l?.waktu || l?.createdAt || 0).getTime();
+        if (status === 'SELESAI' && ts && nowLogTs - ts <= 30 * 60 * 1000) {
+          const uId = String(l.UjianID || l.ujianId || '-').trim().toLowerCase();
+          const nisn = String(l.NISN || l.nisn || l.SiswaID || l.NamaSiswa || '').replace(/^'+/, '').trim().toLowerCase();
+          logMap.set(`${uId}::${nisn}::SELESAI`, l);
+        }
+      });
       remoteLogUjian.forEach((l: any) => {
         const uId = String(l.UjianID || l.ujianId || '-').trim().toLowerCase();
         const nisn = String(l.NISN || l.nisn || l.SiswaID || l.NamaSiswa || '').replace(/^'+/, '').trim().toLowerCase();
@@ -2111,9 +2123,10 @@ class AutoSyncEngine {
 
     const remoteHasilUjian = sheetMap.HASIL_UJIAN || sheetMap.hasil_ujian;
     if (Array.isArray(remoteHasilUjian)) {
-      db.set('cbt_results', remoteHasilUjian, { skipPush: true });
-      db.set('cbt_exam_results', remoteHasilUjian, { skipPush: true });
-      db.set('hasil_ujian', remoteHasilUjian, { skipPush: true });
+      const mergedHasilUjian = mergeRemoteWithLocalCbtResults(remoteHasilUjian);
+      db.set('cbt_results', mergedHasilUjian, { skipPush: true });
+      db.set('cbt_exam_results', mergedHasilUjian, { skipPush: true });
+      db.set('hasil_ujian', mergedHasilUjian, { skipPush: true });
       window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_exam_results', skipPush: true } }));
       updatedCount++;
     }

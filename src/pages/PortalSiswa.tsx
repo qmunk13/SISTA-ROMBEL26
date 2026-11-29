@@ -35,9 +35,14 @@ import { normalizeAnyQuestionToPenugasanItem } from '../utils/penugasanScoring';
 import { validateExamSchedule, syncServerTimeOffset } from '../utils/examScheduleValidation';
 import {
   listActiveStudentDrafts,
+  getOfflineSubmissionQueue,
   flushOfflineSubmissionQueue,
   registerOfflineReconnectSync
 } from '../services/examDraftSyncService';
+import {
+  getRecentLocalCbtResults,
+  mergeRemoteWithLocalCbtResults
+} from '../services/cbtSubmissionService';
 import { syncCoreSpreadsheetData } from '../utils/coreDataSync';
 import { DAFTAR_JENIS_TUGAS, getJenisTugasConfig } from '../data/jenisTugasData';
 import Swal from 'sweetalert2';
@@ -205,6 +210,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
   });
 
   const [dataRefreshTrigger, setDataRefreshTrigger] = useState(0);
+  const hasPulledCbtResultsOnMountRef = useRef(false);
 
   // Auto-sync real student data, authoritative server time & offline submission queue on mount
   useEffect(() => {
@@ -230,14 +236,18 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       }).catch(() => {});
     }
 
-    const savedRaporRows = db.get('berkas_rapor') as any[];
-    if (!Array.isArray(savedRaporRows) || savedRaporRows.length === 0) {
-      const spreadsheetId = settings?.spreadsheetId || DEFAULT_APP_CONFIG.spreadsheetId;
-      const scriptUrl = (settings?.scriptUrl || (settings as any)?.gasUrl || DEFAULT_APP_CONFIG.scriptUrl || '').trim();
+    const spreadsheetId = settings?.spreadsheetId || DEFAULT_APP_CONFIG.spreadsheetId;
+    const scriptUrl = (settings?.scriptUrl || (settings as any)?.gasUrl || DEFAULT_APP_CONFIG.scriptUrl || '').trim();
+    const buildSheetParams = () => {
       const params = new URLSearchParams();
       if (spreadsheetId) params.set('spreadsheetId', spreadsheetId);
       if (scriptUrl) params.set('scriptUrl', scriptUrl);
-      fetch(`/api/sheet-data/BERKAS_RAPOR?${params.toString()}`)
+      return params.toString();
+    };
+
+    const savedRaporRows = db.get('berkas_rapor') as any[];
+    if (!Array.isArray(savedRaporRows) || savedRaporRows.length === 0) {
+      fetch(`/api/sheet-data/BERKAS_RAPOR?${buildSheetParams()}`)
         .then(r => (r.ok ? r.json() : null))
         .then(json => {
           if (Array.isArray(json?.data) && json.data.length > 0) {
@@ -246,6 +256,38 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
           }
         })
         .catch(() => {});
+    }
+
+    // Pastikan HASIL_UJIAN dan LOG_UJIAN ditarik saat portal siswa dibuka agar status ujian selesai selalu akurat setelah reload
+    if (!hasPulledCbtResultsOnMountRef.current) {
+      hasPulledCbtResultsOnMountRef.current = true;
+      const qs = buildSheetParams();
+      fetch(`/api/sheet-data/HASIL_UJIAN?${qs}`)
+        .then(r => (r.ok ? r.json() : null))
+        .then(json => {
+          if (Array.isArray(json?.data)) {
+            const merged = mergeRemoteWithLocalCbtResults(json.data);
+            db.set('cbt_results', merged, { skipPush: true });
+            db.set('cbt_exam_results', merged, { skipPush: true });
+            db.set('hasil_ujian', merged, { skipPush: true });
+            setDataRefreshTrigger(prev => prev + 1);
+          }
+        })
+        .catch(() => {});
+
+      const existingLogs = db.get('exam_logs') as any[];
+      if (!Array.isArray(existingLogs) || existingLogs.length === 0) {
+        fetch(`/api/sheet-data/LOG_UJIAN?${qs}`)
+          .then(r => (r.ok ? r.json() : null))
+          .then(json => {
+            if (Array.isArray(json?.data) && json.data.length > 0) {
+              db.set('exam_logs', json.data, { skipPush: true });
+              db.set('cbt_proktor_logs', json.data, { skipPush: true });
+              setDataRefreshTrigger(prev => prev + 1);
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     const handleUpdate = () => {
@@ -726,7 +768,17 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
     if (!hasPositiveIdMatch && sClassDigits && rClassDigits && sClassDigits !== rClassDigits) {
       return false;
     }
-    if (rSiswaIdClean && sIdClean && rSiswaIdClean.length >= 2 && sIdClean.length >= 2) {
+    if (
+      !hasPositiveIdMatch &&
+      rSiswaIdClean &&
+      sIdClean &&
+      rSiswaIdClean.length >= 2 &&
+      sIdClean.length >= 2 &&
+      rSiswaIdClean !== rNisn &&
+      !rSiswaId.startsWith('hsl-') &&
+      !rSiswaId.startsWith('log-') &&
+      !rSiswaId.startsWith('jaw-')
+    ) {
       if (rSiswaIdClean !== sIdClean && rSiswaId3 !== sId3) return false;
     }
 
@@ -917,6 +969,14 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
 
       map.set(lookupKey, {
         id: lookupKey,
+        ujianId: id,
+        UjianID: String(u.UjianID || u.ujianId || id || '').trim(),
+        idJadwal: String(u.IdJadwal || u.idJadwal || '').trim(),
+        IdJadwal: String(u.IdJadwal || u.idJadwal || '').trim(),
+        bankSoalId: String(u.BankSoalID || u.bankSoalId || '').trim(),
+        BankSoalID: String(u.BankSoalID || u.bankSoalId || '').trim(),
+        nama: u.NamaUjian || u.namaUjian || u.nama || u.JudulUjian || u.judulUjian || u.judul || `Ujian CBT ${u.Mapel || u.mapel || 'KBM'}`,
+        namaUjian: String(u.NamaUjian || u.namaUjian || '').trim(),
         judul: u.JudulUjian || u.judulUjian || u.judul || u.nama || u.NamaUjian || `Ujian CBT ${u.Mapel || u.mapel || 'KBM'}`,
         mapel: u.Mapel || u.mapel || 'Mata Pelajaran',
         kelas: u.Kelas || u.kelas || currentStudent.class,
@@ -949,7 +1009,26 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
     const fromExamRes = (db.get('cbt_exam_results') as any[]) || [];
     const fromCbtRes = (db.get('cbt_results') as any[]) || [];
     const fromCbtHasilSiswa = (db.get('cbt_hasil_siswa') as any[]) || [];
-    const allHasil = [...fromHasil, ...fromHasilLower, ...fromExamRes, ...fromCbtRes, ...fromCbtHasilSiswa];
+    const fromRecentLocal = getRecentLocalCbtResults();
+    const fromOfflineQueue = getOfflineSubmissionQueue()
+      .filter((q) => q.mode === 'cbt' && q.payload)
+      .map((q) => ({
+        ...q.payload,
+        HasilUjianID: q.payload.HasilUjianID || q.payload.idHasil || q.queueId,
+        UjianID: q.payload.UjianID || q.payload.idUjian || q.payload.ujianId || q.payload.idJadwal,
+        WaktuSelesai: q.payload.waktuSelesai || q.queuedAt,
+        isOfflineQueued: true
+      }));
+
+    const allHasil = [
+      ...fromRecentLocal,
+      ...fromOfflineQueue,
+      ...fromHasil,
+      ...fromHasilLower,
+      ...fromExamRes,
+      ...fromCbtRes,
+      ...fromCbtHasilSiswa
+    ];
 
     const studentHasil = allHasil.filter(h => {
       if (!matchStudentRow(h, currentStudent)) return false;
@@ -967,8 +1046,9 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
     // Deduplicate strictly per UjianID / examId (or normalized title + mapel)
     const uniqueMap = new Map<string, any>();
     studentHasil.forEach(h => {
-      const exId = String(h.UjianID || h.examId || h.idUjian || '').trim();
+      const exId = String(h.UjianID || h.examId || h.idUjian || h.ujianId || '').trim();
       const jdwId = String(h.IdJadwal || h.idJadwal || '').trim();
+      const bankId = String(h.BankSoalID || h.bankSoalId || '').trim();
       const nama = String(h.NamaUjian || h.examName || h.namaUjian || h.judul || '').trim();
       const mapel = String(h.Mapel || h.mapel || '').trim();
       const examKey = (exId && exId !== '-')
@@ -977,10 +1057,13 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       if (examKey && !uniqueMap.has(examKey)) {
         uniqueMap.set(examKey, {
           id: h.HasilUjianID || h.id || h.idHasil,
-          examId: exId || jdwId,
+          examId: exId || jdwId || bankId,
           idJadwal: jdwId || exId,
+          bankSoalId: bankId,
           nama: nama || mapel || 'Ujian CBT',
-          mapel: mapel || 'Mata Pelajaran',
+          namaUjian: nama,
+          mapel: mapel || nama || 'Mata Pelajaran',
+          hasExplicitMapel: Boolean(mapel),
           nilai: Number(h.Nilai ?? h.nilai ?? h.nilaiAkhir ?? h.score ?? 0),
           benar: Number(h.Benar ?? h.benar ?? 0),
           salah: Number(h.Salah ?? h.salah ?? 0),
@@ -994,22 +1077,135 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       }
     });
 
+    // Sertakan bukti penyelesaian dari LOG_UJIAN (SELESAI) dan live monitoring ('Selesai' tanpa reset proktor)
+    const examLogs = [
+      ...((db.get('exam_logs') as any[]) || []),
+      ...((db.get('cbt_proktor_logs') as any[]) || [])
+    ];
+    examLogs.forEach((l) => {
+      const lStatus = String(l?.Status || l?.status || '').trim().toUpperCase();
+      if (lStatus !== 'SELESAI') return;
+      if (!matchStudentRow(l, currentStudent)) return;
+      const exId = String(l.UjianID || l.ujianId || '').trim();
+      if (!exId || exId === '-') return;
+      const key = `id:${exId.toLowerCase()}`;
+      if (!uniqueMap.has(key)) {
+        uniqueMap.set(key, {
+          id: l.LogUjianID || l.id || `LOG-${exId}`,
+          examId: exId,
+          idJadwal: exId,
+          bankSoalId: '',
+          nama: String(l.Aktivitas || 'Ujian CBT').trim(),
+          namaUjian: '',
+          mapel: String(l.Mapel || l.mapel || 'Mata Pelajaran').trim(),
+          hasExplicitMapel: Boolean(l.Mapel || l.mapel),
+          nilai: 0,
+          benar: 0,
+          salah: 0,
+          totalSoal: 0,
+          status: 'Selesai',
+          skorEsai: null,
+          statusPenilaianEsai: '',
+          alasanNilaiAi: '',
+          waktuSelesai: l.Waktu || l.waktu || '-',
+          fromCompletionLog: true
+        });
+      }
+    });
+
+    const liveMonitoring = (db.get('cbt_live_monitoring') as any[]) || [];
+    liveMonitoring.forEach((p) => {
+      if (!p || p.status !== 'Selesai' || p.isUnlockedByProctor) return;
+      if (!matchStudentRow({ SiswaID: p.studentId, NISN: p.nisn, NamaSiswa: p.name, Kelas: p.class }, currentStudent)) return;
+      const exId = String(p.examId || '').trim();
+      if (!exId || exId === '-') return;
+      const key = `id:${exId.toLowerCase()}`;
+      if (!uniqueMap.has(key)) {
+        uniqueMap.set(key, {
+          id: `MON-${exId}-${p.studentId || 'S'}`,
+          examId: exId,
+          idJadwal: exId,
+          bankSoalId: '',
+          nama: 'Ujian CBT Selesai',
+          namaUjian: '',
+          mapel: 'Mata Pelajaran',
+          hasExplicitMapel: false,
+          nilai: 0,
+          benar: 0,
+          salah: 0,
+          totalSoal: Number(p.totalSoal || 0),
+          status: 'Selesai',
+          skorEsai: null,
+          statusPenilaianEsai: '',
+          alasanNilaiAi: '',
+          waktuSelesai: p.lastHeartbeat || '-',
+          fromCompletionLog: true
+        });
+      }
+    });
+
     return Array.from(uniqueMap.values());
   }, [currentStudent, dataRefreshTrigger]);
 
   const findCbtResultForExam = (u: any) => {
     if (!u || cbtHasilList.length === 0) return undefined;
-    const uId = String(u.id || u.UjianID || '').trim().toLowerCase();
-    const uTitle = String(u.nama || u.judul || '').trim().toLowerCase();
-    const uMapel = String(u.mapel || '').trim().toLowerCase();
+
+    const expandIdVariants = (val: any): string[] => {
+      const s = String(val || '').trim().toLowerCase();
+      if (!s || s === '-') return [];
+      const arr = [s];
+      if (s.startsWith('jdw-')) arr.push(s.replace(/^jdw-/, 'ses-'));
+      if (s.startsWith('ses-')) arr.push(s.replace(/^ses-/, 'jdw-'));
+      return arr;
+    };
+
+    const normalizeExamLabel = (val: any): string =>
+      String(val || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^(ujian\s+cbt|ujian|asesmen)\s+/i, '')
+        .replace(/\s+/g, ' ');
+
+    const uIdCandidates = new Set<string>([
+      ...expandIdVariants(u.id),
+      ...expandIdVariants(u.ujianId),
+      ...expandIdVariants(u.UjianID),
+      ...expandIdVariants(u.idJadwal),
+      ...expandIdVariants(u.IdJadwal),
+      ...expandIdVariants(u.bankSoalId),
+      ...expandIdVariants(u.BankSoalID)
+    ]);
+
+    // 1. Cocokkan langsung berdasarkan semua kandidat ID (termasuk konversi JDW- <-> SES- & BankSoalID)
+    const idMatched = cbtHasilList.find((h) => {
+      const hIds = [
+        ...expandIdVariants(h.examId),
+        ...expandIdVariants(h.idJadwal),
+        ...expandIdVariants(h.bankSoalId)
+      ];
+      return hIds.some((hid) => uIdCandidates.has(hid));
+    });
+    if (idMatched) return idMatched;
+
+    // 2. Fallback berbasis judul / mapel jika tidak ada konflik sesi berbeda
+    const uTitles = new Set(
+      [u.nama, u.judul, u.namaUjian]
+        .map(normalizeExamLabel)
+        .filter(Boolean)
+    );
+    const uMapel = normalizeExamLabel(u.mapel);
+    const uBankIds = new Set(expandIdVariants(u.bankSoalId || u.BankSoalID));
+
     return cbtHasilList.find((h) => {
       const hEx = String(h.examId || '').trim().toLowerCase();
-      const hJdw = String(h.idJadwal || '').trim().toLowerCase();
-      const hNama = String(h.nama || '').trim().toLowerCase();
-      const hMapel = String(h.mapel || '').trim().toLowerCase();
-      if (uId && ((hEx && hEx === uId) || (hJdw && hJdw === uId))) return true;
-      if (uTitle && hNama && hNama === uTitle) return true;
-      if ((!hEx || hEx === '-') && uMapel && hMapel === uMapel) return true;
+      const hHasSessionId = Boolean(hEx && hEx !== '-' && !uBankIds.has(hEx) && (hEx.startsWith('ses-') || hEx.startsWith('jdw-')));
+      const hNama = normalizeExamLabel(h.namaUjian || h.nama);
+      const hMapel = normalizeExamLabel(h.mapel);
+
+      if (!hHasSessionId) {
+        if (hNama && uTitles.has(hNama)) return true;
+        if (uMapel && ((hMapel && hMapel === uMapel) || (hNama && hNama === uMapel))) return true;
+      }
       return false;
     });
   };
@@ -1158,7 +1354,14 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       }
       if (d.TugasID || d.tugasId) taskDraftIds.add(String(d.TugasID || d.tugasId));
       const cbtTarget = String(parsedTargetId || d.UjianID || d.ujianId || '').trim();
-      if (cbtTarget && cbtTarget !== '-' && !cbtHasilList.some(h => String(h.examId || '').toLowerCase() === cbtTarget.toLowerCase())) {
+      const cbtTargetLower = cbtTarget.toLowerCase();
+      const isAlreadyDoneCbt = cbtHasilList.some(h => {
+        const hIds = [h.examId, h.idJadwal, h.bankSoalId]
+          .map(v => String(v || '').trim().toLowerCase())
+          .filter(Boolean);
+        return hIds.includes(cbtTargetLower) || hIds.includes(cbtTargetLower.replace(/^jdw-/, 'ses-')) || hIds.includes(cbtTargetLower.replace(/^ses-/, 'jdw-'));
+      });
+      if (cbtTarget && cbtTarget !== '-' && !isAlreadyDoneCbt) {
         cbtDraftIds.add(cbtTarget);
       }
     });
@@ -3521,7 +3724,14 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
                     const hasDraft = activeDraftMaps.cbtDraftIds.has(String(u.id));
 
                     return (
-                      <div key={u.id || idx} className="p-5 bg-slate-50/80 rounded-2xl border border-slate-200 space-y-4 shadow-2xs">
+                      <div
+                        key={u.id || idx}
+                        className={`p-5 rounded-2xl border space-y-4 shadow-2xs transition ${
+                          existingHasil
+                            ? 'bg-slate-100/80 border-slate-300'
+                            : 'bg-slate-50/80 border-slate-200'
+                        }`}
+                      >
                         <div className="flex items-start justify-between gap-3">
                           <div className="space-y-1 min-w-0">
                             <span className="inline-block text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-0.5 rounded-md">
@@ -3531,9 +3741,9 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
                             <p className="text-xs text-slate-500 tabular-nums">{u.mapel} • {u.waktu || u.durasi || 60} Menit</p>
                           </div>
                           {existingHasil ? (
-                            <span className="px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold rounded-lg flex items-center gap-1 shrink-0 tabular-nums">
-                              <CheckCircle2 size={12} className="text-emerald-600" />
-                              <span>Selesai • {existingHasil.nilai}</span>
+                            <span className="px-2.5 py-1 bg-slate-200 text-slate-700 border border-slate-300 text-[11px] font-bold rounded-lg flex items-center gap-1 shrink-0 tabular-nums">
+                              <Lock size={11} className="text-slate-600" />
+                              <span>{existingHasil.fromCompletionLog ? 'Selesai' : `Selesai • ${existingHasil.nilai}`}</span>
                             </span>
                           ) : hasDraft && scheduleInfo.isOpen ? (
                             <span className="px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold rounded-lg shrink-0">
@@ -3560,19 +3770,21 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
                             <span>Status Server:</span>
                             <span className={`font-bold px-2 py-0.5 rounded text-[11px] border ${
                               existingHasil
-                                ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                ? 'text-slate-700 bg-slate-100 border-slate-300'
                                 : scheduleInfo.isOpen
                                   ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
                                   : 'text-amber-800 bg-amber-50 border-amber-200'
                             }`}>
-                              {existingHasil ? 'Sudah Dikerjakan' : scheduleInfo.statusLabel}
+                              {existingHasil ? 'Sudah Dikerjakan (Terkunci)' : scheduleInfo.statusLabel}
                             </span>
                           </div>
                           {existingHasil && (
                             <div className="flex justify-between text-slate-600 pt-1.5 border-t border-slate-100">
                               <span>Hasil Nilai:</span>
                               <strong className="text-blue-700 font-bold tabular-nums">
-                                {existingHasil.nilai} / 100 ({existingHasil.status})
+                                {existingHasil.fromCompletionLog
+                                  ? 'Tercatat Selesai'
+                                  : `${existingHasil.nilai} / 100 (${existingHasil.status})`}
                               </strong>
                             </div>
                           )}
@@ -3580,14 +3792,37 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
 
                         <div className="space-y-2">
                           {existingHasil ? (
-                            <div className="w-full min-h-[44px] py-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs rounded-xl flex items-center justify-center gap-2 tabular-nums">
-                              <CheckCircle2 size={15} className="text-emerald-600" />
-                              <span>Ujian Selesai • Skor Akhir: {existingHasil.nilai}</span>
-                            </div>
+                            <button
+                              type="button"
+                              disabled
+                              className="w-full min-h-[44px] py-2.5 bg-slate-200 border border-slate-300 text-slate-600 font-bold text-xs rounded-xl flex items-center justify-center gap-2 cursor-not-allowed opacity-90 tabular-nums"
+                            >
+                              <Lock size={14} className="text-slate-500" />
+                              <span>
+                                {existingHasil.fromCompletionLog
+                                  ? 'Sudah Dikerjakan (Terkunci)'
+                                  : `Sudah Dikerjakan (Terkunci) • Skor Akhir: ${existingHasil.nilai}`}
+                              </span>
+                            </button>
                           ) : scheduleInfo.isOpen ? (
                             <button
                               type="button"
-                              onClick={() => setActiveQuizModalItem({ ...u, isCbtExam: true, isExam: true, type: 'CBT_EXAM' })}
+                              onClick={() => {
+                                const alreadyDone = findCbtResultForExam(u);
+                                if (alreadyDone) {
+                                  Swal.fire({
+                                    icon: 'info',
+                                    title: 'Ujian Sudah Diselesaikan',
+                                    text: alreadyDone.fromCompletionLog
+                                      ? 'Anda sudah menyelesaikan ujian ini.'
+                                      : `Anda sudah menyelesaikan ujian ini dengan skor akhir ${alreadyDone.nilai}.`,
+                                    confirmButtonColor: '#2563EB'
+                                  });
+                                  setDataRefreshTrigger(prev => prev + 1);
+                                  return;
+                                }
+                                setActiveQuizModalItem({ ...u, isCbtExam: true, isExam: true, type: 'CBT_EXAM' });
+                              }}
                               className="w-full min-h-[46px] py-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-sm rounded-xl transition shadow-xs flex items-center justify-center gap-2 cursor-pointer"
                             >
                               <Laptop size={16} />
@@ -3643,14 +3878,20 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
                           <span className="text-[11px] font-bold text-blue-700">{h.mapel}</span>
                           <h4 className="font-bold text-sm text-slate-900 leading-snug">{h.nama}</h4>
                         </div>
-                        <span className="font-mono font-black text-lg text-blue-700 shrink-0 tabular-nums">{h.nilai}</span>
+                        <span className="font-mono font-black text-lg text-blue-700 shrink-0 tabular-nums">
+                          {h.fromCompletionLog ? '✓' : h.nilai}
+                        </span>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1 border-t border-slate-200/70">
                         <span className="font-mono tabular-nums">
-                          Benar <strong className="text-emerald-700">{h.benar}</strong> / Salah <strong className="text-rose-600">{h.salah}</strong>
+                          {h.fromCompletionLog ? (
+                            <strong className="text-slate-600">Tercatat Selesai</strong>
+                          ) : (
+                            <>Benar <strong className="text-emerald-700">{h.benar}</strong> / Salah <strong className="text-rose-600">{h.salah}</strong></>
+                          )}
                         </span>
                         <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                          h.status === 'Tuntas' || h.status === 'LULUS' || h.nilai >= 75
+                          h.fromCompletionLog || h.status === 'Tuntas' || h.status === 'LULUS' || h.nilai >= 75
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : 'bg-rose-50 text-rose-700 border border-rose-200'
                         }`}>
@@ -3686,12 +3927,18 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
                           <td className="p-3 font-bold text-slate-900">{h.nama}</td>
                           <td className="p-3 text-slate-600 font-medium">{h.mapel}</td>
                           <td className="p-3 text-center font-mono tabular-nums">
-                            <span className="text-emerald-700 font-bold">{h.benar}</span>
-                            <span className="text-slate-400 mx-1">/</span>
-                            <span className="text-rose-600 font-bold">{h.salah}</span>
+                            {h.fromCompletionLog ? (
+                              <span className="text-slate-500 font-semibold">-</span>
+                            ) : (
+                              <>
+                                <span className="text-emerald-700 font-bold">{h.benar}</span>
+                                <span className="text-slate-400 mx-1">/</span>
+                                <span className="text-rose-600 font-bold">{h.salah}</span>
+                              </>
+                            )}
                           </td>
                           <td className="p-3 text-center font-mono font-bold text-blue-700 text-sm tabular-nums">
-                            {h.nilai}
+                            {h.fromCompletionLog ? '-' : h.nilai}
                           </td>
                           <td className="p-3 text-center space-y-1">
                             <span className={`px-2 py-0.5 rounded text-[11px] font-bold block w-fit mx-auto ${
