@@ -251,12 +251,12 @@ export default function HasilUjianTab() {
 
       if (examData.length > 0) {
         const pureExams = examData.filter(r => !isAssignmentResult(r));
-        db.set('cbt_exam_results', pureExams);
-        db.set('cbt_results', pureExams);
-        db.set('hasil_ujian', pureExams);
+        db.set('cbt_exam_results', pureExams, { skipPush: true });
+        db.set('cbt_results', pureExams, { skipPush: true });
+        db.set('hasil_ujian', pureExams, { skipPush: true });
         setResultsList(normalizeStudentResults(pureExams, ujianList));
 
-        window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_exam_results' } }));
+        window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_exam_results', skipPush: true } }));
 
         if (!silent) {
           await Swal.fire({

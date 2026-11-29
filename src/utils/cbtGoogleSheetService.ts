@@ -563,13 +563,13 @@ export async function pullCbtDataFromGoogleSheets(): Promise<CbtPullResult> {
       totalRapor = normalizedRapor.length;
     }
 
-    // Broadcast perubahan ke seluruh komponen UI CBT
-    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'ujian_cbt' } }));
-    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_token_history' } }));
-    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_bank_soal' } }));
-    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_exam_results' } }));
-    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'exam_logs' } }));
-    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'rapor_pendidikan_list' } }));
+    // Broadcast perubahan ke seluruh komponen UI CBT (skipPush: true agar pull tidak memicu push balik)
+    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'ujian_cbt', skipPush: true } }));
+    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_token_history', skipPush: true } }));
+    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_bank_soal', skipPush: true } }));
+    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_exam_results', skipPush: true } }));
+    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'exam_logs', skipPush: true } }));
+    window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'rapor_pendidikan_list', skipPush: true } }));
 
     return {
       success: true,

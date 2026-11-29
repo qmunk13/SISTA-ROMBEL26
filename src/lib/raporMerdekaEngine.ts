@@ -194,6 +194,29 @@ export const DB_KEY_IDENTITAS = 'rapor_identitas_sekolah';
 export const DB_KEY_KOKURIKULER_CFG = 'rapor_kokurikuler_config';
 export const DB_KEY_TP_MAP = 'rapor_tp_config';
 export const DB_KEY_STUDENT_OVERRIDES = 'rapor_student_overrides';
+export const DB_KEY_KKTP_CONFIG = 'rapor_kktp_config';
+
+export interface RaporKktpConfig {
+  kktpBatasTuntas: number;
+  sangatBaikMin: number;
+  baikMin: number;
+  cukupMin: number;
+}
+
+export function getDefaultKktpConfig(): RaporKktpConfig {
+  const saved = (db.get(DB_KEY_KKTP_CONFIG) as Partial<RaporKktpConfig>) || {};
+  return {
+    kktpBatasTuntas: typeof saved.kktpBatasTuntas === 'number' ? saved.kktpBatasTuntas : 75,
+    sangatBaikMin: typeof saved.sangatBaikMin === 'number' ? saved.sangatBaikMin : 91,
+    baikMin: typeof saved.baikMin === 'number' ? saved.baikMin : 76,
+    cukupMin: typeof saved.cukupMin === 'number' ? saved.cukupMin : 61,
+  };
+}
+
+export function saveKktpConfig(cfg: RaporKktpConfig) {
+  db.set(DB_KEY_KKTP_CONFIG, cfg);
+  window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: DB_KEY_KKTP_CONFIG } }));
+}
 
 export function getDefaultIdentitasSekolah(settings: any, teachers: any[] = []): RaporIdentitasSekolah {
   const saved = (db.get(DB_KEY_IDENTITAS) as Partial<RaporIdentitasSekolah>) || {};
@@ -476,17 +499,13 @@ export function categorizeMapelGroup(mapel: string, record?: MapelRecord): Mapel
   return 'Mata Pelajaran Wajib';
 }
 
-function getPredikatCapaianPrefix(score: number | null, isHigh: boolean): string {
+function getPredikatCapaianPrefix(score: number | null, isHigh: boolean, kktp?: RaporKktpConfig): string {
+  const cfg = kktp || getDefaultKktpConfig();
   if (score === null) return isHigh ? 'Baik dalam' : 'Cukup dalam';
-  if (isHigh) {
-    if (score >= 88) return 'Sangat baik dalam';
-    if (score >= 75) return 'Baik dalam';
-    return 'Cukup dalam';
-  } else {
-    if (score >= 85) return 'Baik dalam';
-    if (score >= 73) return 'Cukup dalam';
-    return 'Perlu bimbingan dalam';
-  }
+  if (score >= cfg.sangatBaikMin) return 'Sangat baik dalam';
+  if (score >= cfg.baikMin) return 'Baik dalam';
+  if (score >= cfg.cukupMin) return 'Cukup dalam';
+  return isHigh ? 'Cukup dalam' : 'Perlu bimbingan dalam';
 }
 
 export function buildCapaianTwoParts(
@@ -740,11 +759,12 @@ export function buildRaporSiswaBundle(params: {
       na = Math.round(fVal * 0.4 + sVal * 0.3 + aVal * 0.3);
     }
 
+    const kktpCfg = getDefaultKktpConfig();
     let predikat: 'A' | 'B' | 'C' | 'D' | '-' = '-';
     if (na !== null) {
-      if (na >= 90) predikat = 'A';
-      else if (na >= 80) predikat = 'B';
-      else if (na >= 70) predikat = 'C';
+      if (na >= kktpCfg.sangatBaikMin) predikat = 'A';
+      else if (na >= kktpCfg.baikMin) predikat = 'B';
+      else if (na >= kktpCfg.cukupMin) predikat = 'C';
       else predikat = 'D';
     }
 

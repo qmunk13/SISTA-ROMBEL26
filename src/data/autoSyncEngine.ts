@@ -1601,7 +1601,35 @@ class AutoSyncEngine {
     if (Array.isArray(remoteNilai)) {
       db.set('nilai', remoteNilai, { skipPush: true });
       db.set('academic_grades', remoteNilai, { skipPush: true });
-      db.set('nilai_akademik_map', remoteNilai, { skipPush: true });
+      const prevMapRaw = db.get('nilai_akademik_map') as any;
+      const nextGradesMap: Record<string, any> =
+        prevMapRaw && typeof prevMapRaw === 'object' && !Array.isArray(prevMapRaw)
+          ? { ...prevMapRaw }
+          : {};
+      remoteNilai.forEach((n: any) => {
+        const sId = String(n.SiswaID || n.siswaId || '').trim();
+        const nisn = String(n.NISN || n.nisn || '').replace(/^'+/, '').trim();
+        const nama = String(n.NamaSiswa || n.namaSiswa || '').trim();
+        const sem = String(n.Semester || n.semester || 'Ganjil').trim();
+        const mapel = String(n.Mapel || n.mapel || '').trim();
+        if (!mapel) return;
+        const na = Number(n.NilaiAkhir ?? n.nilaiAkhir ?? n.NilaiAngka ?? 0);
+        const fmtRaw = Number(n.NilaiFormatif_TP);
+        const stsRaw = Number(n.NilaiUTS_STS);
+        const sasRaw = Number(n.NilaiUAS_SAS);
+        const entry = {
+          nilaiAkhir: na,
+          rataFormatif: Number.isFinite(fmtRaw) && String(n.NilaiFormatif_TP || '').trim() !== '' ? fmtRaw : na,
+          sts: Number.isFinite(stsRaw) ? stsRaw : 0,
+          sas: Number.isFinite(sasRaw) ? sasRaw : 0,
+          deskripsiTinggi: na >= 75 ? String(n.CapaianKompetensi || '') : '',
+          deskripsiRendah: na < 75 ? String(n.CapaianKompetensi || '') : ''
+        };
+        if (sId) nextGradesMap[`${sId}_${sem}_${mapel}`] = entry;
+        if (nisn && nisn !== '-') nextGradesMap[`${nisn}_${sem}_${mapel}`] = entry;
+        if (nama) nextGradesMap[`${nama}_${sem}_${mapel}`] = entry;
+      });
+      db.set('nilai_akademik_map', nextGradesMap, { skipPush: true });
       updatedCount++;
     }
 
@@ -2051,6 +2079,7 @@ class AutoSyncEngine {
     if (Array.isArray(remoteJawaban)) {
       db.set('cbt_answers', remoteJawaban, { skipPush: true });
       db.set('jawaban_ujian', remoteJawaban, { skipPush: true });
+      window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_answers', skipPush: true } }));
       updatedCount++;
     }
 
@@ -2063,8 +2092,20 @@ class AutoSyncEngine {
 
     const remoteLogUjian = sheetMap.LOG_UJIAN || sheetMap.log_ujian;
     if (Array.isArray(remoteLogUjian)) {
-      db.set('exam_logs', remoteLogUjian, { skipPush: true });
-      db.set('cbt_proktor_logs', remoteLogUjian, { skipPush: true });
+      const logMap = new Map<string, any>();
+      remoteLogUjian.forEach((l: any) => {
+        const uId = String(l.UjianID || l.ujianId || '-').trim().toLowerCase();
+        const nisn = String(l.NISN || l.nisn || l.SiswaID || l.NamaSiswa || '').replace(/^'+/, '').trim().toLowerCase();
+        const status = String(l.Status || l.status || 'SELESAI').trim().toUpperCase();
+        const key = status === 'SELESAI'
+          ? `${uId}::${nisn}::SELESAI`
+          : `${uId}::${nisn}::${status}::${String(l.LogUjianID || l.id || logMap.size)}`;
+        logMap.set(key, l);
+      });
+      const dedupedLogs = Array.from(logMap.values());
+      db.set('exam_logs', dedupedLogs, { skipPush: true });
+      db.set('cbt_proktor_logs', dedupedLogs, { skipPush: true });
+      window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'exam_logs', skipPush: true } }));
       updatedCount++;
     }
 
@@ -2073,6 +2114,7 @@ class AutoSyncEngine {
       db.set('cbt_results', remoteHasilUjian, { skipPush: true });
       db.set('cbt_exam_results', remoteHasilUjian, { skipPush: true });
       db.set('hasil_ujian', remoteHasilUjian, { skipPush: true });
+      window.dispatchEvent(new CustomEvent('erp-db-updated', { detail: { key: 'cbt_exam_results', skipPush: true } }));
       updatedCount++;
     }
 

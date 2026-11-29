@@ -9,6 +9,43 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export default defineConfig(({mode}) => {
+  if (mode === 'gas') {
+    return {
+      base: './',
+      plugins: [react(), tailwindcss()],
+      resolve: {
+        dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
+        alias: {
+          '@': path.resolve(__dirname, '.'),
+        },
+      },
+      define: {
+        'import.meta.env': JSON.stringify({
+          MODE: 'production',
+          PROD: true,
+          DEV: false,
+          BASE_URL: './',
+        }),
+      },
+      build: {
+        outDir: 'dist-gas',
+        emptyOutDir: true,
+        cssCodeSplit: false,
+        assetsInlineLimit: 2000000,
+        chunkSizeWarningLimit: 10000,
+        minify: 'esbuild',
+        rollupOptions: {
+          output: {
+            inlineDynamicImports: true,
+            format: 'iife',
+            entryFileNames: 'assets/app.js',
+            assetFileNames: 'assets/[name][extname]',
+          },
+        },
+      },
+    };
+  }
+
   const env = loadEnv(mode, '.', '');
   return {
     plugins: [

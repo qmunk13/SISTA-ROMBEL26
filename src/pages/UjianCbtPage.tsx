@@ -25,7 +25,13 @@ interface UjianCbtPageProps {
 
 export default function UjianCbtPage({ initialSubTab }: UjianCbtPageProps = {}) {
   const { teachers, students } = useStore();
-  const [docMode, setDocMode] = useState<'kartu-ujian' | 'berita-acara' | 'daftar-hadir' | 'lembar-jawaban'>('kartu-ujian');
+  const [docMode, setDocMode] = useState<'kartu-ujian' | 'berita-acara' | 'daftar-hadir' | 'lembar-jawaban'>(() => {
+    const clean = String(initialSubTab || '').toLowerCase().trim();
+    if (clean === 'kartu-ujian' || clean === 'berita-acara' || clean === 'daftar-hadir' || clean === 'lembar-jawaban') {
+      return clean;
+    }
+    return 'kartu-ujian';
+  });
   const [previewPacket, setPreviewPacket] = useState<any | null>(null);
   const [activeSubTab, setActiveSubTab] = useState(() => {
     if (!initialSubTab) return 'dashboard';

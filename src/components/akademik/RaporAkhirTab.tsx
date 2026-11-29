@@ -27,6 +27,7 @@ import {
 } from '../../lib/raporMerdekaPdf';
 import {
   CoverRaporView,
+  GrafikNilaiSiswaView,
   IdentitasRaporView,
   LabelRaporView,
   LegerNilaiView,
@@ -48,6 +49,7 @@ import {
   Tag,
   BookMarked,
   Table2,
+  BarChart3,
 } from 'lucide-react';
 import CustomDropdown from '../common/CustomDropdown';
 
@@ -66,6 +68,7 @@ type RaporViewMode =
   | 'cover-identitas'
   | 'bundel'
   | 'leger'
+  | 'grafik'
   | 'penerimaan-label'
   | 'setup';
 
@@ -863,8 +866,9 @@ export default function RaporAkhirTab() {
             { id: 'cover-identitas', label: 'Cover & Identitas (1–18)', icon: BookMarked },
             { id: 'bundel', label: 'Bundel Rapor Lengkap', icon: Layers },
             { id: 'leger', label: 'Leger Nilai Kelas', icon: Table2 },
+            { id: 'grafik', label: 'Grafik Nilai Siswa', icon: BarChart3 },
             { id: 'penerimaan-label', label: 'Penerimaan & Label Sampul', icon: ClipboardCheck },
-            { id: 'setup', label: 'Setup TP, Kokurikuler & Identitas', icon: Settings2 },
+            { id: 'setup', label: 'Setup TP, KKTP & Identitas', icon: Settings2 },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = viewMode === tab.id;
@@ -977,6 +981,20 @@ export default function RaporAkhirTab() {
             semesterLabel={currentSemesterObj.name}
             tahunPelajaran={currentSemesterObj.tahunPelajaran}
           />
+        </div>
+      ) : viewMode === 'grafik' ? (
+        <div id="printable-area" className="printable-container space-y-4">
+          {currentBundle ? (
+            <GrafikNilaiSiswaView
+              bundle={currentBundle}
+              semesterLabel={currentSemesterObj.name}
+              tahunPelajaran={currentSemesterObj.tahunPelajaran}
+            />
+          ) : (
+            <div className="p-12 bg-white rounded-3xl border border-slate-200 text-center text-slate-400">
+              <p>Tidak ada data siswa pada filter ini.</p>
+            </div>
+          )}
         </div>
       ) : viewMode === 'penerimaan-label' ? (
         <div className="space-y-4">

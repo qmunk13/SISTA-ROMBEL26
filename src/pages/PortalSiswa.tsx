@@ -45,6 +45,7 @@ import { calculateStudentKbmAttendance, MONTH_NAMES_ID, getStudentAttendanceReco
 import GameEdukatifModule from '../components/modules/GameEdukatifModule';
 import KahootCloneModule from '../components/modules/KahootCloneModule';
 import AlatPembelajaranModule from '../components/modules/AlatPembelajaranModule';
+import KartuUjianStudentWidget from '../components/cbt/KartuUjianStudentWidget';
 
 interface PortalSiswaProps {
   studentOverrideId?: string;
@@ -251,11 +252,13 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       setDataRefreshTrigger(prev => prev + 1);
     };
 
+    window.addEventListener('erp-cbt-updated', handleUpdate);
     window.addEventListener('erp-db-updated', handleUpdate);
     window.addEventListener('erp-db-synced', handleUpdate);
     window.addEventListener('storage', handleUpdate);
     return () => {
       window.removeEventListener('online', handleOnlineFlush);
+      window.removeEventListener('erp-cbt-updated', handleUpdate);
       window.removeEventListener('erp-db-updated', handleUpdate);
       window.removeEventListener('erp-db-synced', handleUpdate);
       window.removeEventListener('storage', handleUpdate);
@@ -961,16 +964,23 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       return true;
     });
 
-    // Deduplicate by exam ID or name
+    // Deduplicate strictly per UjianID / examId (or normalized title + mapel)
     const uniqueMap = new Map<string, any>();
     studentHasil.forEach(h => {
-      const examKey = String(h.HasilUjianID || h.examId || h.UjianID || h.idUjian || h.NamaUjian || h.namaUjian || h.id || h.idHasil);
+      const exId = String(h.UjianID || h.examId || h.idUjian || '').trim();
+      const jdwId = String(h.IdJadwal || h.idJadwal || '').trim();
+      const nama = String(h.NamaUjian || h.examName || h.namaUjian || h.judul || '').trim();
+      const mapel = String(h.Mapel || h.mapel || '').trim();
+      const examKey = (exId && exId !== '-')
+        ? `id:${exId.toLowerCase()}`
+        : `${nama.toLowerCase()}|${mapel.toLowerCase()}|${String(h.HasilUjianID || h.id || h.idHasil || '')}`;
       if (examKey && !uniqueMap.has(examKey)) {
         uniqueMap.set(examKey, {
           id: h.HasilUjianID || h.id || h.idHasil,
-          examId: h.UjianID || h.examId || h.idUjian || h.id,
-          nama: h.NamaUjian || h.examName || h.namaUjian || h.judul || 'Ujian CBT',
-          mapel: h.Mapel || h.mapel || 'Mata Pelajaran',
+          examId: exId || jdwId,
+          idJadwal: jdwId || exId,
+          nama: nama || mapel || 'Ujian CBT',
+          mapel: mapel || 'Mata Pelajaran',
           nilai: Number(h.Nilai ?? h.nilai ?? h.nilaiAkhir ?? h.score ?? 0),
           benar: Number(h.Benar ?? h.benar ?? 0),
           salah: Number(h.Salah ?? h.salah ?? 0),
@@ -986,6 +996,27 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
 
     return Array.from(uniqueMap.values());
   }, [currentStudent, dataRefreshTrigger]);
+
+  const findCbtResultForExam = (u: any) => {
+    if (!u || cbtHasilList.length === 0) return undefined;
+    const uId = String(u.id || u.UjianID || '').trim().toLowerCase();
+    const uTitle = String(u.nama || u.judul || '').trim().toLowerCase();
+    const uMapel = String(u.mapel || '').trim().toLowerCase();
+    return cbtHasilList.find((h) => {
+      const hEx = String(h.examId || '').trim().toLowerCase();
+      const hJdw = String(h.idJadwal || '').trim().toLowerCase();
+      const hNama = String(h.nama || '').trim().toLowerCase();
+      const hMapel = String(h.mapel || '').trim().toLowerCase();
+      if (uId && ((hEx && hEx === uId) || (hJdw && hJdw === uId))) return true;
+      if (uTitle && hNama && hNama === uTitle) return true;
+      if ((!hEx || hEx === '-') && uMapel && hMapel === uMapel) return true;
+      return false;
+    });
+  };
+
+  const belumDikerjakanCbtList = useMemo(() => {
+    return cbtUjianList.filter((u) => !findCbtResultForExam(u));
+  }, [cbtUjianList, cbtHasilList]);
 
   // 3. Tugas / Penugasan for this student (Universal lookup across TUGAS, tugas, tugas_kbm, assignments, tugas_list, penugasan)
   const tugasList = useMemo(() => {
@@ -1104,15 +1135,36 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       if (d.mode === 'penugasan' && d.targetId) taskDraftIds.add(String(d.targetId));
     });
 
-    const dbDrafts = (db.get('draft_jawaban') as any[]) || [];
+    const dbDrafts = [
+      ...((db.get('draft_jawaban') as any[]) || []),
+      ...((db.get('exam_drafts') as any[]) || []),
+      ...((db.get('cbt_draft_answers') as any[]) || [])
+    ];
     dbDrafts.forEach((d) => {
       if (!matchStudentRow(d, currentStudent)) return;
+      const dStatus = String(d.Status || d.status || '').trim().toUpperCase();
+      if (dStatus === 'SELESAI' || dStatus === 'SUBMITTED') return;
+      let parsedTargetId = '';
+      if (typeof d.JawabanJSON === 'string') {
+        try {
+          const parsed = JSON.parse(d.JawabanJSON);
+          if (String(parsed?.status || '').toUpperCase() === 'SELESAI') return;
+          if (parsed?.mode === 'penugasan' && (parsed?.tugasId || parsed?.targetId)) {
+            taskDraftIds.add(String(parsed.tugasId || parsed.targetId));
+          } else if (parsed?.targetId) {
+            parsedTargetId = String(parsed.targetId);
+          }
+        } catch {}
+      }
       if (d.TugasID || d.tugasId) taskDraftIds.add(String(d.TugasID || d.tugasId));
-      if (d.UjianID || d.ujianId) cbtDraftIds.add(String(d.UjianID || d.ujianId));
+      const cbtTarget = String(parsedTargetId || d.UjianID || d.ujianId || '').trim();
+      if (cbtTarget && cbtTarget !== '-' && !cbtHasilList.some(h => String(h.examId || '').toLowerCase() === cbtTarget.toLowerCase())) {
+        cbtDraftIds.add(cbtTarget);
+      }
     });
 
     return { taskDraftIds, cbtDraftIds };
-  }, [currentStudent, dataRefreshTrigger]);
+  }, [currentStudent, dataRefreshTrigger, cbtHasilList]);
 
   const isTaskOverdue = (t: any): boolean => {
     if (!t || getStudentSubmission(t)) return false;
@@ -1621,7 +1673,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       targetTab: PortalSiswaTab;
     }> = [];
 
-    cbtUjianList.slice(0, 2).forEach((u, idx) => {
+    belumDikerjakanCbtList.slice(0, 2).forEach((u, idx) => {
       const d = parseBadgeDate(u.tanggal || u.tgl || u.tenggat || '');
       items.push({
         id: `cbt-${u.id || idx}`,
@@ -1677,7 +1729,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
     });
 
     return items.slice(0, 3);
-  }, [cbtUjianList, belumDikerjakanTugasList, dataRefreshTrigger]);
+  }, [belumDikerjakanCbtList, belumDikerjakanTugasList, dataRefreshTrigger]);
 
   const studentNotifications = useMemo(() => {
     const list: Array<{ id: string; title: string; desc: string; tab: PortalSiswaTab; tone: string }> = [];
@@ -1690,7 +1742,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
         tone: 'bg-emerald-50 text-emerald-700',
       });
     }
-    const openExams = cbtUjianList.filter(u => validateExamSchedule(u, false).isOpen);
+    const openExams = belumDikerjakanCbtList.filter(u => validateExamSchedule(u, false).isOpen);
     if (openExams.length > 0) {
       list.push({
         id: 'notif-cbt',
@@ -1710,7 +1762,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       });
     }
     return list;
-  }, [belumDikerjakanTugasList, cbtUjianList, ringkasanKeuangan]);
+  }, [belumDikerjakanTugasList, belumDikerjakanCbtList, ringkasanKeuangan]);
 
   const studentBerkasStats = useMemo(() => {
     if (!currentStudent) {
@@ -1747,7 +1799,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
     const taskPct = totalTasks > 0 ? Math.min(100, Math.round((doneTasks / totalTasks) * 100)) : 100;
 
     const totalExams = cbtUjianList.length;
-    const doneExams = Math.min(totalExams, cbtHasilList.length);
+    const doneExams = cbtUjianList.filter((u) => Boolean(findCbtResultForExam(u))).length;
     const examPct = totalExams > 0 ? Math.min(100, Math.round((doneExams / totalExams) * 100)) : 100;
 
     const components = [semAttPct, taskPct, examPct];
@@ -1842,7 +1894,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
     afterDivider?: boolean;
   }> = [
     { id: 'ringkasan', label: 'Ringkasan', icon: Home },
-    { id: 'cbt-ujian', label: 'Ujian CBT', icon: CheckSquare, badge: cbtUjianList.length > 0 ? cbtUjianList.length : undefined },
+    { id: 'cbt-ujian', label: 'Ujian CBT', icon: CheckSquare, badge: belumDikerjakanCbtList.length > 0 ? belumDikerjakanCbtList.length : undefined },
     { id: 'tugas-materi', label: 'Tugas & Materi', icon: BookOpen, badge: belumDikerjakanTugasList.length > 0 ? belumDikerjakanTugasList.length : undefined },
     { id: 'jadwal-presensi', label: 'Jadwal & Presensi', icon: Calendar },
     { id: 'pengajuan-izin', label: 'Pengajuan Izin', icon: Send },
@@ -2907,7 +2959,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
                   title="Buka halaman Ujian CBT Online"
                 >
                   <Laptop size={14} />
-                  <span>Ujian CBT Online ({cbtUjianList.length}) →</span>
+                  <span>Ujian CBT Online ({belumDikerjakanCbtList.length}) →</span>
                 </button>
               </div>
             </div>
@@ -3441,10 +3493,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
               </div>
             ) : cbtSubFilter !== 'hasil' && (() => {
               const filteredCbt = cbtUjianList.filter((u) => {
-                const existingHasil = cbtHasilList.find(h =>
-                  String(h.examId) === String(u.id) ||
-                  String(h.nama).toLowerCase() === String(u.nama || u.judul).toLowerCase()
-                );
+                const existingHasil = findCbtResultForExam(u);
                 const scheduleInfo = validateExamSchedule(u, false);
                 const hasDraft = activeDraftMaps.cbtDraftIds.has(String(u.id));
                 if (cbtSubFilter === 'terjadwal') return !existingHasil && scheduleInfo.status === 'upcoming';
@@ -3467,10 +3516,7 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
               return (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {filteredCbt.map((u, idx) => {
-                    const existingHasil = cbtHasilList.find(h =>
-                      String(h.examId) === String(u.id) ||
-                      String(h.nama).toLowerCase() === String(u.nama || u.judul).toLowerCase()
-                    );
+                    const existingHasil = findCbtResultForExam(u);
                     const scheduleInfo = validateExamSchedule(u, false);
                     const hasDraft = activeDraftMaps.cbtDraftIds.has(String(u.id));
 
@@ -3561,6 +3607,9 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
               );
             })()}
           </div>
+
+          {/* Kartu Peserta Ujian (Depan & Belakang - 210 x 160 mm) */}
+          <KartuUjianStudentWidget student={currentStudent} ujianList={cbtUjianList} />
 
           {/* Tabel Riwayat Hasil Ujian CBT Siswa */}
           <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
@@ -6184,10 +6233,10 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
       >
         <div className="grid grid-cols-5 h-14">
           {[
-            { id: 'ringkasan' as PortalSiswaTab, label: 'Beranda', icon: Home },
-            { id: 'cbt-ujian' as PortalSiswaTab, label: 'Ujian CBT', icon: CheckSquare },
-            { id: 'tugas-materi' as PortalSiswaTab, label: 'Tugas', icon: BookOpen },
-            { id: 'nilai-rapor' as PortalSiswaTab, label: 'Nilai', icon: BarChart2 },
+            { id: 'ringkasan' as PortalSiswaTab, label: 'Beranda', icon: Home, badge: 0 },
+            { id: 'cbt-ujian' as PortalSiswaTab, label: 'Ujian CBT', icon: CheckSquare, badge: belumDikerjakanCbtList.length },
+            { id: 'tugas-materi' as PortalSiswaTab, label: 'Tugas', icon: BookOpen, badge: belumDikerjakanTugasList.length },
+            { id: 'nilai-rapor' as PortalSiswaTab, label: 'Nilai', icon: BarChart2, badge: 0 },
           ].map((nav) => {
             const Icon = nav.icon;
             const active = activeTab === nav.id;
@@ -6196,11 +6245,18 @@ export default function PortalSiswa({ studentOverrideId, isLockedStudent, onLogo
                 key={nav.id}
                 type="button"
                 onClick={() => handleSelectPortalTab(nav.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition cursor-pointer ${
                   active ? 'text-[#1158c7] bg-sky-50/70' : 'text-slate-500 hover:text-[#083473]'
                 }`}
               >
-                <Icon size={18} className={active ? 'stroke-[2.5]' : ''} />
+                <div className="relative">
+                  <Icon size={18} className={active ? 'stroke-[2.5]' : ''} />
+                  {nav.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
+                      {nav.badge}
+                    </span>
+                  )}
+                </div>
                 <span className="truncate max-w-full px-1">{nav.label}</span>
               </button>
             );

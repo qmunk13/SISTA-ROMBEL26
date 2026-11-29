@@ -4,20 +4,23 @@ import {
   DPL_DIMENSIONS,
   DplPredikat,
   RaporIdentitasSekolah,
+  RaporKktpConfig,
   RaporKokurikulerConfig,
   getDefaultIdentitasSekolah,
+  getDefaultKktpConfig,
   getDefaultKokurikulerConfig,
   getDefaultTpsForMapel,
   getStudentOverrideKey,
   getStudentOverridesMap,
   resolveRealTpsForMapel,
   saveIdentitasSekolah,
+  saveKktpConfig,
   saveKokurikulerConfig,
   saveStudentOverride,
   saveTpForMapel,
 } from '../../../lib/raporMerdekaEngine';
 import { formatClassLabel } from '../../../lib/utils';
-import { BookOpen, Building2, CheckCircle2, Compass, FileEdit, Plus, Save, Trash2 } from 'lucide-react';
+import { BookOpen, Building2, CheckCircle2, Compass, FileEdit, Plus, Save, SlidersHorizontal, Trash2 } from 'lucide-react';
 
 interface SetupPanelProps {
   settings: any;
@@ -38,7 +41,7 @@ export const RaporSetupPanel: React.FC<SetupPanelProps> = ({
   classStudents,
   currentStudent,
 }) => {
-  const [subTab, setSubTab] = useState<'identitas' | 'kokurikuler' | 'tp' | 'catatan'>('identitas');
+  const [subTab, setSubTab] = useState<'identitas' | 'kokurikuler' | 'tp' | 'kktp' | 'catatan'>('identitas');
 
   // 1. Identitas Sekolah state
   const [identitasForm, setIdentitasForm] = useState<RaporIdentitasSekolah>(() =>
@@ -47,6 +50,9 @@ export const RaporSetupPanel: React.FC<SetupPanelProps> = ({
 
   // 2. Kokurikuler state
   const [kokuForm, setKokuForm] = useState<RaporKokurikulerConfig>(() => getDefaultKokurikulerConfig());
+
+  // 2b. KKTP state
+  const [kktpForm, setKktpForm] = useState<RaporKktpConfig>(() => getDefaultKktpConfig());
 
   // 3. TP per Mapel state
   const [tpMapel, setTpMapel] = useState<string>(classMapelList[0] || '');
@@ -169,6 +175,7 @@ export const RaporSetupPanel: React.FC<SetupPanelProps> = ({
           { id: 'identitas', label: 'Identitas Sekolah & Tanggal', icon: Building2 },
           { id: 'kokurikuler', label: 'Kokurikuler (8 DPL 2025)', icon: Compass },
           { id: 'tp', label: 'Data TP Mapel (Capaian)', icon: BookOpen },
+          { id: 'kktp', label: 'KKM & Rentang KKTP', icon: SlidersHorizontal },
           { id: 'catatan', label: 'Catatan Wali & Keputusan', icon: FileEdit },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -663,6 +670,122 @@ export const RaporSetupPanel: React.FC<SetupPanelProps> = ({
             </table>
           </div>
         </div>
+      )}
+      {/* 4. KKM & RENTANG KKTP */}
+      {subTab === 'kktp' && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveKktpConfig(kktpForm);
+            Swal.fire({
+              icon: 'success',
+              title: 'KKM & KKTP Tersimpan',
+              text: 'Rentang predikat dan batas ketuntasan langsung diterapkan pada perhitungan rapor dan grafik nilai.',
+              timer: 1800,
+              showConfirmButton: false,
+            });
+          }}
+          className="space-y-4 text-xs"
+        >
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-slate-700">
+            Atur <strong>Kriteria Ketercapaian Tujuan Pembelajaran (KKTP)</strong> dan rentang nilai predikat untuk narasi otomatis Capaian Kompetensi &amp; grafik rapor.
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block font-bold text-slate-700 mb-1">Batas Tuntas (KKTP)</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={kktpForm.kktpBatasTuntas}
+                onChange={(e) => setKktpForm({ ...kktpForm, kktpBatasTuntas: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-emerald-700 mb-1">Minimal Sangat Baik (A)</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={kktpForm.sangatBaikMin}
+                onChange={(e) => setKktpForm({ ...kktpForm, sangatBaikMin: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-blue-700 mb-1">Minimal Baik (B)</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={kktpForm.baikMin}
+                onChange={(e) => setKktpForm({ ...kktpForm, baikMin: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-amber-700 mb-1">Minimal Cukup (C)</label>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={kktpForm.cukupMin}
+                onChange={(e) => setKktpForm({ ...kktpForm, cukupMin: Number(e.target.value) || 0 })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-bold"
+              />
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-slate-800 font-bold border-b border-slate-200">
+                  <th className="p-2.5">Predikat Capaian</th>
+                  <th className="p-2.5 text-center">Huruf</th>
+                  <th className="p-2.5 text-center">Rentang Nilai</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                <tr>
+                  <td className="p-2.5 font-bold text-emerald-700">Sangat Baik</td>
+                  <td className="p-2.5 text-center font-mono font-bold">A</td>
+                  <td className="p-2.5 text-center font-mono">{kktpForm.sangatBaikMin} – 100</td>
+                </tr>
+                <tr>
+                  <td className="p-2.5 font-bold text-blue-700">Baik</td>
+                  <td className="p-2.5 text-center font-mono font-bold">B</td>
+                  <td className="p-2.5 text-center font-mono">
+                    {kktpForm.baikMin} – {Math.max(kktpForm.baikMin, kktpForm.sangatBaikMin - 1)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="p-2.5 font-bold text-amber-700">Cukup</td>
+                  <td className="p-2.5 text-center font-mono font-bold">C</td>
+                  <td className="p-2.5 text-center font-mono">
+                    {kktpForm.cukupMin} – {Math.max(kktpForm.cukupMin, kktpForm.baikMin - 1)}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="p-2.5 font-bold text-rose-700">Perlu Bimbingan</td>
+                  <td className="p-2.5 text-center font-mono font-bold">D</td>
+                  <td className="p-2.5 text-center font-mono">0 – {Math.max(0, kktpForm.cukupMin - 1)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="flex items-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition"
+            >
+              <Save size={15} />
+              <span>Simpan Rentang KKTP</span>
+            </button>
+          </div>
+        </form>
       )}
     </div>
   );

@@ -538,52 +538,75 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
     UpdatedAt: formatTextSafe(a.UpdatedAt || a.updatedAt || new Date().toISOString())
   }));
 
-  // NILAI (Buku Induk Penilaian Terpadu: Memisahkan Penugasan KBM, Ujian Online CBT, dan Formatif/Sumatif)
-  const allNilaiRows: any[] = [];
-  const registeredNilaiKeys = new Set<string>();
+  // NILAI (Buku Induk Penilaian Terpadu: Kanonik 25 kolom & terdeduplikasi ketat)
+  const nilaiDedupeMap = new Map<string, any>();
+  const upsertNilaiRow = (row: any) => {
+    const cleanNisn = String(row.NISN || '-').replace(/^'+/, '').trim();
+    const dedupeKey = [
+      cleanNisn && cleanNisn !== '-' ? cleanNisn : String(row.SiswaID || '').trim(),
+      String(row.Mapel || '').trim().toLowerCase(),
+      String(row.Semester || 'Ganjil').trim().toLowerCase(),
+      String(row.TahunAjaran || '2026/2027').trim(),
+      String(row.TipePenilaian || 'FORMATIF_DAN_SUMATIF').trim().toUpperCase(),
+      String(row.TipePenilaian || '').toUpperCase() === 'PENUGASAN' ? String(row.JudulPenilaian || '').trim().toLowerCase() : ''
+    ].join('::');
+    const existing = nilaiDedupeMap.get(dedupeKey);
+    if (!existing) {
+      nilaiDedupeMap.set(dedupeKey, row);
+    } else {
+      const prevTs = Date.parse(existing.UpdatedAt || existing.CreatedAt || '') || 0;
+      const currTs = Date.parse(row.UpdatedAt || row.CreatedAt || '') || 0;
+      if (currTs >= prevTs) {
+        nilaiDedupeMap.set(dedupeKey, { ...existing, ...row, NilaiID: existing.NilaiID || row.NilaiID });
+      }
+    }
+  };
 
   // 1. Nilai dari Input Guru Akademik & Kurikulum (Formatif TP1-4, STS, SAS)
   const rawGrades = db.get('academic_grades') || [];
-  const gradesMap = (db.get('nilai_akademik_map') as any) || {};
+  const rawGradesMap = db.get('nilai_akademik_map') as any;
+  const gradesMap = rawGradesMap && typeof rawGradesMap === 'object' && !Array.isArray(rawGradesMap) ? rawGradesMap : {};
 
   if (Array.isArray(rawGrades) && rawGrades.length > 0) {
     rawGrades.forEach((g: any, idx: number) => {
-      const student = (students || []).find((s: any) => s.id === g.SiswaID || s.id === g.studentId || (g.NISN && s.nisn === g.NISN));
+      const cleanGNisn = String(g.NISN || g.nisn || '').replace(/^'+/, '').trim();
+      const student = (students || []).find((s: any) => s.id === g.SiswaID || s.id === g.studentId || (cleanGNisn && String(s.nisn || '').replace(/^'+/, '') === cleanGNisn));
       const sId = g.SiswaID || g.studentId || (student ? student.id : `SIS-${idx + 1}`);
-      const nisnVal = g.NISN || (student ? student.nisn : '-');
+      const nisnVal = cleanGNisn || (student ? String(student.nisn || '').replace(/^'+/, '') : '-');
       const namaVal = g.NamaSiswa || (student ? student.name : `Siswa ${sId}`);
-      const kelasVal = g.Kelas || (student ? student.class : '4A');
+      const kelasVal = g.Kelas || (student ? student.class : '');
       const mapelVal = g.Mapel || g.mataPelajaran || 'Mata Pelajaran';
-      const nAkhir = Number(g.NilaiAkhir ?? g.nilaiAkhir ?? g.NilaiAngka ?? 0);
+      const detail = g.detailScores && typeof g.detailScores === 'object' ? g.detailScores : null;
+      const nAkhir = Number(g.NilaiAkhir ?? g.nilaiAkhir ?? detail?.nilaiAkhir ?? g.NilaiAngka ?? 0);
       const kkmVal = Number(g.KKM || 75);
-      const predikat = nAkhir >= 90 ? 'A' : nAkhir >= 80 ? 'B' : nAkhir >= 75 ? 'C' : 'D';
-      const statusTuntas = nAkhir >= kkmVal ? 'Tuntas' : 'Perlu Bimbingan';
+      const predikat = g.Predikat || (nAkhir >= 90 ? 'A' : nAkhir >= 80 ? 'B' : nAkhir >= 75 ? 'C' : 'D');
+      const statusTuntas = g.StatusTuntas || (nAkhir >= kkmVal ? 'TUNTAS' : 'REMEDIAL');
       const rowId = g.NilaiID || `NIL-GURU-${idx + 1}`;
+      const formatifVal = g.NilaiFormatif_TP ?? detail?.rataFormatif ?? (g.tp1 || g.tp2 ? `${g.tp1 || ''} / ${g.tp2 || ''}` : '');
 
-      registeredNilaiKeys.add(`${sId}_${mapelVal}_GURU`);
-      allNilaiRows.push({
+      upsertNilaiRow({
         NilaiID: rowId,
         SiswaID: sId,
-        NISN: nisnVal,
+        NISN: nisnVal !== '-' ? `'${nisnVal}` : '-',
         NamaSiswa: namaVal,
         Kelas: kelasVal,
         Mapel: mapelVal,
         Guru: g.Guru || g.guru || 'Guru Mata Pelajaran',
         Semester: g.Semester || g.semester || 'Ganjil',
         TahunAjaran: g.TahunAjaran || g.tahunAjaran || '2026/2027',
-        TipePenilaian: g.TipePenilaian || 'FORMATIF_DAN_SUMATIF',
+        TipePenilaian: g.TipePenilaian || (String(g.SumberPenilaian || '').includes('CBT') ? 'UJIAN_CBT' : 'FORMATIF_DAN_SUMATIF'),
         SumberNilai: g.SumberNilai || 'Buku Nilai Guru Akademik',
-        JudulPenilaian: g.JudulPenilaian || 'Penilaian Capaian Pembelajaran & Modul KBM',
+        JudulPenilaian: g.JudulPenilaian || `Penilaian ${mapelVal}`,
         NilaiAngka: nAkhir,
-        NilaiFormatif_TP: g.NilaiFormatif_TP || g.tp1 || g.tp2 ? `${g.tp1 || ''} / ${g.tp2 || ''}` : `${nAkhir}`,
-        NilaiUTS_STS: g.NilaiUTS_STS || g.sts || g.NilaiUTS || '',
-        NilaiUAS_SAS: g.NilaiUAS_SAS || g.sas || g.NilaiUAS || '',
+        NilaiFormatif_TP: formatifVal !== undefined && formatifVal !== null ? String(formatifVal) : '',
+        NilaiUTS_STS: g.NilaiUTS_STS ?? detail?.sts ?? g.sts ?? g.NilaiUTS ?? '',
+        NilaiUAS_SAS: g.NilaiUAS_SAS ?? detail?.sas ?? g.sas ?? g.NilaiUAS ?? '',
         NilaiAkhir: nAkhir,
         KKM: kkmVal,
-        Predikat: g.Predikat || predikat,
+        Predikat: predikat,
         CapaianKompetensi: g.CapaianKompetensi || g.ketercapaian || (nAkhir >= kkmVal ? 'Tercapai dengan sangat baik' : 'Perlu pendampingan belajar'),
-        StatusTuntas: g.StatusTuntas || statusTuntas,
-        Keterangan: g.Keterangan || g.Catatan || 'Nilai Buku Akademik Guru (Formatif TP & Sumatif)',
+        StatusTuntas: statusTuntas,
+        Keterangan: g.Keterangan || g.Catatan || 'Nilai Buku Akademik',
         TanggalPenilaian: g.TanggalPenilaian || g.TanggalInput || nowDateStr,
         CreatedAt: g.CreatedAt || new Date().toISOString(),
         UpdatedAt: g.UpdatedAt || new Date().toISOString()
@@ -593,22 +616,37 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
 
   if (Object.keys(gradesMap).length > 0) {
     Object.entries(gradesMap).forEach(([key, g]: [string, any], idx: number) => {
-      const studentId = g.studentId || key.split('_')[0];
-      const semester = g.semester || key.split('_')[1] || 'Ganjil';
-      const mapel = g.mataPelajaran || key.split('_')[2] || 'Mata Pelajaran';
-      const student = (students || []).find((s: any) => s.id === studentId || (s.name && s.name.toLowerCase() === (g.studentName || '').toLowerCase()));
+      if (/^\d+$/.test(key) || !g || typeof g !== 'object') return;
+      const parts = key.split('_');
+      if (parts.length < 3) return;
+      const rawIdentifier = g.studentId || parts[0];
+      const semester = g.semester || parts[1] || 'Ganjil';
+      const mapel = g.mataPelajaran || parts.slice(2).join('_') || 'Mata Pelajaran';
+      const cleanIdent = String(rawIdentifier || '').replace(/^'+/, '').trim();
+      const student = (students || []).find((s: any) =>
+        s.id === rawIdentifier ||
+        String(s.nisn || '').replace(/^'+/, '') === cleanIdent ||
+        (s.name && (s.name.toLowerCase() === cleanIdent.toLowerCase() || s.name.toLowerCase() === (g.studentName || '').toLowerCase()))
+      );
+      if (!student && rawIdentifier === g.studentName) return; // Skip redundant name-keyed alias if already matched via ID/NISN
+      const studentId = student ? student.id : rawIdentifier;
+      const nisnClean = student ? String(student.nisn || '').replace(/^'+/, '') : (cleanIdent.match(/^\d+$/) ? cleanIdent : '-');
       const nAkhir = Number(g.nilaiAkhir ?? (g.tp1 && g.sts ? Math.round((Number(g.tp1 || 0) + Number(g.sts || 0)) / 2) : 0));
       const kkmVal = 75;
       const predikat = nAkhir >= 90 ? 'A' : nAkhir >= 80 ? 'B' : nAkhir >= 75 ? 'C' : 'D';
-      const statusTuntas = nAkhir >= kkmVal ? 'Tuntas' : 'Perlu Bimbingan';
-      const rowKey = `${studentId}_${mapel}_MAP`;
+      const statusTuntas = nAkhir >= kkmVal ? 'TUNTAS' : 'REMEDIAL';
 
-      if (!registeredNilaiKeys.has(rowKey)) {
-        registeredNilaiKeys.add(rowKey);
-        allNilaiRows.push({
-          NilaiID: `NIL-MAP-${idx + 1}`,
+      const existsAlready = Array.from(nilaiDedupeMap.values()).some((ex: any) => {
+        const exNisn = String(ex.NISN || '').replace(/^'+/, '').trim();
+        const sameStu = ex.SiswaID === studentId || (nisnClean !== '-' && exNisn === nisnClean);
+        return sameStu && String(ex.Mapel || '').toLowerCase() === mapel.toLowerCase() && String(ex.Semester || '').toLowerCase() === semester.toLowerCase();
+      });
+
+      if (!existsAlready) {
+        upsertNilaiRow({
+          NilaiID: `NIL-MAP-${studentId}-${semester}-${mapel}`.replace(/\s+/g, '_'),
           SiswaID: studentId,
-          NISN: student ? student.nisn : '-',
+          NISN: nisnClean !== '-' ? `'${nisnClean}` : '-',
           NamaSiswa: student ? student.name : (g.studentName || `Siswa ${studentId}`),
           Kelas: student ? student.class : '4A',
           Mapel: mapel,
@@ -619,13 +657,13 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
           SumberNilai: 'Buku Nilai Guru Akademik',
           JudulPenilaian: `Input Nilai Mapel ${mapel} Semester ${semester}`,
           NilaiAngka: nAkhir,
-          NilaiFormatif_TP: `TP1:${g.tp1 ?? '-'} TP2:${g.tp2 ?? '-'} TP3:${g.tp3 ?? '-'} TP4:${g.tp4 ?? '-'}`,
+          NilaiFormatif_TP: g.rataFormatif ?? (g.tp1 !== undefined ? `TP1:${g.tp1 ?? '-'} TP2:${g.tp2 ?? '-'}` : ''),
           NilaiUTS_STS: g.sts ?? '',
           NilaiUAS_SAS: g.sas ?? '',
           NilaiAkhir: nAkhir,
           KKM: kkmVal,
           Predikat: predikat,
-          CapaianKompetensi: g.ketercapaian || (nAkhir >= kkmVal ? 'Menunjukkan penguasaan kompetensi dengan baik' : 'Memerlukan latihan tambahan'),
+          CapaianKompetensi: g.ketercapaian || g.deskripsiTinggi || (nAkhir >= kkmVal ? 'Menunjukkan penguasaan kompetensi dengan baik' : 'Memerlukan latihan tambahan'),
           StatusTuntas: statusTuntas,
           Keterangan: 'Nilai Input Formatif & Sumatif Modul Guru Akademik',
           TanggalPenilaian: nowDateStr,
@@ -639,20 +677,22 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
   // 2. Nilai Otomatis dari Modul Penugasan Siswa (KBM / Silabus)
   const rawTugasSubmissions = (db.get('hasil_tugas_kbm') as any[]) || (db.get('assignment_submissions') as any[]) || [];
   rawTugasSubmissions.forEach((t: any, idx: number) => {
-    const student = (students || []).find((s: any) => s.id === t.studentId || s.id === t.SiswaID || (t.nisn && s.nisn === t.nisn) || (t.nama && s.name && s.name.toLowerCase() === t.nama.toLowerCase()));
+    const cleanTNisn = String(t.nisn || t.NISN || '').replace(/^'+/, '').trim();
+    const student = (students || []).find((s: any) => s.id === t.studentId || s.id === t.SiswaID || (cleanTNisn && String(s.nisn || '').replace(/^'+/, '') === cleanTNisn) || (t.nama && s.name && s.name.toLowerCase() === t.nama.toLowerCase()));
     const sId = t.studentId || t.SiswaID || (student ? student.id : `SIS-${idx + 1}`);
-    const skor = Number(t.nilai ?? t.score ?? t.Nilai ?? 0);
+    const nisnVal = cleanTNisn || (student ? String(student.nisn || '').replace(/^'+/, '') : '-');
+    const skor = Number(t.NilaiAkhir ?? t.nilai ?? t.score ?? t.Nilai ?? 0);
     const kkmVal = 75;
-    const judulTugas = t.judulTugas || t.topik || t.namaTugas || `Penugasan Modul ${t.mapel || 'KBM'}`;
+    const judulTugas = t.JudulTugas || t.judulTugas || t.topik || t.namaTugas || `Penugasan Modul ${t.mapel || t.Mapel || 'KBM'}`;
     const mapel = t.mapel || t.Mapel || 'Mata Pelajaran';
     const predikat = skor >= 90 ? 'A' : skor >= 80 ? 'B' : skor >= 75 ? 'C' : 'D';
 
-    allNilaiRows.push({
-      NilaiID: t.id || t.submissionId || `NIL-TGS-${idx + 1}`,
+    upsertNilaiRow({
+      NilaiID: t.PengumpulanID || t.id || t.submissionId || `NIL-TGS-${idx + 1}`,
       SiswaID: sId,
-      NISN: student ? student.nisn : (t.nisn || '-'),
-      NamaSiswa: student ? student.name : (t.nama || t.studentName || `Siswa ${sId}`),
-      Kelas: student ? student.class : (t.kelas || '4A'),
+      NISN: nisnVal !== '-' ? `'${nisnVal}` : '-',
+      NamaSiswa: student ? student.name : (t.NamaSiswa || t.nama || t.studentName || `Siswa ${sId}`),
+      Kelas: student ? student.class : (t.Kelas || t.kelas || '4A'),
       Mapel: mapel,
       Guru: t.guru || 'Guru Pembimbing',
       Semester: t.semester || 'Ganjil',
@@ -668,9 +708,9 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
       KKM: kkmVal,
       Predikat: predikat,
       CapaianKompetensi: t.feedback || (skor >= kkmVal ? 'Tugas terselesaikan dengan tuntas' : 'Perlu perbaikan tugas modul'),
-      StatusTuntas: skor >= kkmVal ? 'Tuntas' : 'Remedial Tugas',
+      StatusTuntas: skor >= kkmVal ? 'TUNTAS' : 'REMEDIAL',
       Keterangan: `Nilai Otomatis Penugasan Modul: ${judulTugas}`,
-      TanggalPenilaian: t.submittedAt ? t.submittedAt.slice(0, 10) : nowDateStr,
+      TanggalPenilaian: t.WaktuKumpul ? String(t.WaktuKumpul).slice(0, 10) : (t.submittedAt ? String(t.submittedAt).slice(0, 10) : nowDateStr),
       CreatedAt: t.createdAt || new Date().toISOString(),
       UpdatedAt: t.updatedAt || new Date().toISOString()
     });
@@ -679,20 +719,22 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
   // 3. Nilai Otomatis dari Ujian Online CBT
   const rawCbtResults = (db.get('cbt_exam_results') as any[]) || (db.get('cbt_hasil_siswa') as any[]) || (db.get('cbt_results') as any[]) || [];
   rawCbtResults.forEach((c: any, idx: number) => {
-    const student = (students || []).find((s: any) => s.id === c.studentId || s.id === c.SiswaID || (c.nisn && s.nisn === c.nisn) || (c.nama && s.name && s.name.toLowerCase() === c.nama.toLowerCase()));
+    const cleanCNisn = String(c.nisn || c.NISN || '').replace(/^'+/, '').trim();
+    const student = (students || []).find((s: any) => s.id === c.studentId || s.id === c.SiswaID || (cleanCNisn && String(s.nisn || '').replace(/^'+/, '') === cleanCNisn) || (c.nama && s.name && s.name.toLowerCase() === c.nama.toLowerCase()));
     const sId = c.studentId || c.SiswaID || (student ? student.id : `SIS-${idx + 1}`);
+    const nisnVal = cleanCNisn || (student ? String(student.nisn || '').replace(/^'+/, '') : '-');
     const skor = Number(c.nilaiAkhir ?? c.Nilai ?? c.nilai ?? c.score ?? 0);
     const kkmVal = 75;
-    const namaUjian = c.namaUjian || c.nama || c.ujianName || `Ujian CBT ${c.mapel || 'Online'}`;
-    const mapel = c.mapel || c.Mapel || 'Mata Pelajaran';
+    const namaUjian = c.NamaUjian || c.namaUjian || c.nama || c.ujianName || `Ujian CBT ${c.mapel || c.Mapel || 'Online'}`;
+    const mapel = c.mapel || c.Mapel || namaUjian || 'Mata Pelajaran';
     const predikat = skor >= 90 ? 'A' : skor >= 80 ? 'B' : skor >= 75 ? 'C' : 'D';
 
-    allNilaiRows.push({
-      NilaiID: c.id || c.resultId || `NIL-CBT-${idx + 1}`,
+    upsertNilaiRow({
+      NilaiID: c.HasilUjianID || c.id || c.resultId || `NIL-CBT-${idx + 1}`,
       SiswaID: sId,
-      NISN: student ? student.nisn : (c.nisn || '-'),
-      NamaSiswa: student ? student.name : (c.nama || c.studentName || `Siswa ${sId}`),
-      Kelas: student ? student.class : (c.kelas || '4A'),
+      NISN: nisnVal !== '-' ? `'${nisnVal}` : '-',
+      NamaSiswa: student ? student.name : (c.NamaSiswa || c.namaSiswa || c.nama || c.studentName || `Siswa ${sId}`),
+      Kelas: student ? student.class : (c.Kelas || c.kelas || '4A'),
       Mapel: mapel,
       Guru: c.proktor || c.guru || 'Proktor CBT',
       Semester: c.semester || 'Ganjil',
@@ -707,16 +749,16 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
       NilaiAkhir: skor,
       KKM: kkmVal,
       Predikat: predikat,
-      CapaianKompetensi: `Hasil Ujian CBT (Benar: ${c.benar ?? '-'}, Salah: ${c.salah ?? '-'}, Pelanggaran: ${c.pelanggaran ?? 0})`,
-      StatusTuntas: skor >= kkmVal ? 'Tuntas' : 'Remedial Ujian',
+      CapaianKompetensi: `Hasil Ujian CBT (Benar: ${c.Benar ?? c.benar ?? '-'}, Salah: ${c.Salah ?? c.salah ?? '-'}, Pelanggaran: ${c.Pelanggaran ?? c.pelanggaran ?? 0})`,
+      StatusTuntas: skor >= kkmVal ? 'TUNTAS' : 'REMEDIAL',
       Keterangan: `Nilai Otomatis Hasil Ujian CBT: ${namaUjian}`,
-      TanggalPenilaian: c.tanggal || (c.selesaiPada ? c.selesaiPada.slice(0, 10) : nowDateStr),
-      CreatedAt: c.createdAt || new Date().toISOString(),
-      UpdatedAt: c.updatedAt || new Date().toISOString()
+      TanggalPenilaian: c.tanggal || (c.WaktuSelesai ? String(c.WaktuSelesai).slice(0, 10) : nowDateStr),
+      CreatedAt: c.CreatedAt || c.createdAt || new Date().toISOString(),
+      UpdatedAt: c.UpdatedAt || c.updatedAt || new Date().toISOString()
     });
   });
 
-  dataMap['NILAI'] = allNilaiRows;
+  dataMap['NILAI'] = Array.from(nilaiDedupeMap.values());
 
   const rawReports = db.get('academic_reports');
   dataMap['RAPOR'] = rawReports.length > 0 ? rawReports : db.get('rapor');
@@ -1161,7 +1203,7 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
     UjianID: h.UjianID || h.idUjian || h.ujianId || '-',
     NamaUjian: h.NamaUjian || h.namaUjian || h.mapel || 'Ujian CBT',
     SiswaID: h.SiswaID || h.siswaId || h.id || '-',
-    NISN: h.NISN || h.nisn || '-',
+    NISN: formatTextSafe(String(h.NISN || h.nisn || '-').replace(/^'+/, '')),
     NamaSiswa: h.NamaSiswa || h.namaSiswa || h.nama || 'Siswa',
     Kelas: h.Kelas || h.kelas || '-',
     Benar: h.Benar !== undefined ? h.Benar : (h.benar || 0),
@@ -1171,14 +1213,78 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
     Ranking: h.Ranking || h.ranking || (idx + 1),
     StatusTuntas: h.StatusTuntas || h.status || 'Tuntas',
     WaktuSelesai: h.WaktuSelesai || h.waktuSelesai || new Date().toISOString(),
-    CreatedAt: h.CreatedAt || h.createdAt || new Date().toISOString()
+    CreatedAt: h.CreatedAt || h.createdAt || new Date().toISOString(),
+    NilaiMentah: h.NilaiMentah ?? h.nilaiMentah ?? h.Nilai ?? h.nilaiAkhir ?? 0,
+    Pelanggaran: h.Pelanggaran ?? h.pelanggaran ?? 0,
+    Durasi: h.Durasi || h.durasi || '30 Menit',
+    IdJadwal: h.IdJadwal || h.idJadwal || h.UjianID || h.idUjian || '-',
+    JawabanDetailJSON: typeof h.JawabanDetailJSON === 'string' ? h.JawabanDetailJSON : JSON.stringify(h.jawabanDetail || []),
+    Kosong: h.Kosong ?? h.kosong ?? 0,
+    Predikat: h.Predikat || h.predikat || '',
+    Penalti: h.Penalti ?? h.penalti ?? 0
   }));
 
   const rawDraft = db.get('exam_drafts');
-  dataMap['DRAFT_JAWABAN'] = rawDraft && rawDraft.length > 0 ? rawDraft : db.get('cbt_draft_answers');
+  const baseDraftList = (Array.isArray(rawDraft) && rawDraft.length > 0 ? rawDraft : (db.get('cbt_draft_answers') || [])) as any[];
+  const draftMap = new Map<string, any>();
+  baseDraftList.forEach((d: any, idx: number) => {
+    const cleanNisn = String(d.NISN || d.nisn || d.SiswaID || d.siswaId || '').replace(/^'+/, '').trim();
+    const ujianId = String(d.UjianID || d.ujianId || d.TugasID || d.tugasId || '-').trim();
+    const statusUpper = String(d.Status || d.status || '').trim().toUpperCase();
+    if (statusUpper === 'SELESAI' || statusUpper === 'SUBMITTED') return;
+    const jawabanJson = typeof d.JawabanJSON === 'string' && d.JawabanJSON
+      ? d.JawabanJSON
+      : JSON.stringify({
+          targetId: ujianId,
+          tugasId: d.TugasID || d.tugasId,
+          currentIndex: d.CurrentIndex ?? d.currentIndex ?? 0,
+          status: d.Status || d.status || 'SEDANG_DIKERJAKAN',
+          answers: d.AnswersJSON || d.answers || {}
+        });
+    draftMap.set(`${ujianId}::${cleanNisn || idx}`, {
+      DraftID: d.DraftID || d.draftId || `DFT-${ujianId}-${cleanNisn || idx + 1}`,
+      UjianID: ujianId,
+      SiswaID: d.SiswaID || d.siswaId || cleanNisn || '-',
+      NISN: cleanNisn ? formatTextSafe(cleanNisn) : '-',
+      Username: d.Username || d.username || d.NamaSiswa || d.namaSiswa || cleanNisn || 'Siswa',
+      JawabanJSON: jawabanJson,
+      SisaWaktu: Number(d.SisaWaktu ?? d.sisaWaktu ?? 0) || 0,
+      LastSync: d.LastSync || d.lastSync || d.UpdatedAt || new Date().toISOString(),
+      Timestamp: d.Timestamp || d.timestamp || d.UpdatedAt || new Date().toISOString()
+    });
+  });
+  dataMap['DRAFT_JAWABAN'] = Array.from(draftMap.values());
 
   const rawLog = db.get('exam_logs');
-  dataMap['LOG_UJIAN'] = rawLog && rawLog.length > 0 ? rawLog : db.get('cbt_proktor_logs');
+  const baseLogList = (Array.isArray(rawLog) && rawLog.length > 0 ? rawLog : (db.get('cbt_proktor_logs') || [])) as any[];
+  const logMap = new Map<string, any>();
+  baseLogList.forEach((l: any, idx: number) => {
+    const cleanNisn = String(l.NISN || l.nisn || '').replace(/^'+/, '').trim();
+    const uId = String(l.UjianID || l.ujianId || l.idUjian || '-').trim();
+    const status = String(l.Status || l.status || 'SELESAI').trim().toUpperCase();
+    const dedupeKey = status === 'SELESAI'
+      ? `${uId.toLowerCase()}::${(cleanNisn || l.NamaSiswa || '').toLowerCase()}::SELESAI`
+      : `${uId.toLowerCase()}::${(cleanNisn || idx)}::${status}::${l.LogUjianID || idx}`;
+    logMap.set(dedupeKey, {
+      LogUjianID: l.LogUjianID || l.id || `LOG-CBT-${uId}-${cleanNisn || idx + 1}`,
+      UjianID: uId,
+      SiswaID: l.SiswaID || l.siswaId || cleanNisn || '-',
+      NISN: cleanNisn ? formatTextSafe(cleanNisn) : '-',
+      NamaSiswa: l.NamaSiswa || l.namaSiswa || 'Siswa',
+      Jenjang: l.Jenjang || l.jenjang || 'SMA',
+      Kelas: l.Kelas || l.kelas || '-',
+      Waktu: l.Waktu || l.waktu || new Date().toISOString(),
+      Aktivitas: l.Aktivitas || l.aktivitas || 'Selesai Ujian CBT',
+      Pelanggaran: Number(l.Pelanggaran ?? l.pelanggaran ?? 0) || 0,
+      Token: l.Token || l.token || '-',
+      IPAddress: l.IPAddress || l.ipAddress || '127.0.0.1',
+      Status: status,
+      DeviceInfo: l.DeviceInfo || l.deviceInfo || 'Portal Siswa CBT',
+      Browser: l.Browser || l.browser || 'Web',
+      Keterangan: l.Keterangan || l.keterangan || ''
+    });
+  });
+  dataMap['LOG_UJIAN'] = Array.from(logMap.values());
   dataMap['ANALISIS_SOAL'] = db.get('cbt_analysis');
 
   // CBT Rapor Pendidikan (Asesmen Nasional, Mutu & Dimensi Kemdikbud)
@@ -1344,10 +1450,8 @@ export function getAllAppDataForSync(storeStudents: any[] = [], storeTeachers: a
   dataMap['BACKUP'] = db.get('backup_logs');
   dataMap['SUARA_KOMUNITAS'] = db.get('suara_komunitas');
 
-  // 13. ALUMNI & LOG UJIAN
+  // 13. ALUMNI
   dataMap['ALUMNI'] = db.get('alumni');
-  dataMap['LOG_UJIAN'] = db.get('exam_logs');
-  dataMap['DRAFT_JAWABAN'] = db.get('exam_drafts');
 
   // 14. FORM BUILDER, CMS & VALIDASI DAPODIK
   dataMap['FORM_FIELDS'] = db.get('form_fields');

@@ -288,6 +288,7 @@ export default function MobileExamAssignmentSolver({
       setSyncState('MENYIMPAN');
       if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = setTimeout(async () => {
+        if (submitLockRef.current || isFinished) return;
         const res = await syncDraftToServer({
           mode,
           targetId: examId,
@@ -296,10 +297,11 @@ export default function MobileExamAssignmentSolver({
           namaSiswa: studentName,
           kelas: studentKelas,
           answers: nextAnswers,
-          currentIndex: nextIdx
+          currentIndex: nextIdx,
+          remainingSeconds: secRemaining
         });
         setSyncState(res.status);
-      }, 900);
+      }, 15000);
     },
     [mode, examId, studentKey, startedAt, isPreview, isFinished, studentId, studentNisn, studentName, studentKelas]
   );
@@ -308,6 +310,10 @@ export default function MobileExamAssignmentSolver({
   const executeFinalSubmit = useCallback(
     async (autoReason?: string) => {
       if (submitLockRef.current || isSubmitting || isFinished) return;
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
       submitLockRef.current = true;
       setIsSubmitting(true);
 

@@ -3455,12 +3455,308 @@ app.post("/api/cbt/delete-schedule", async (req, res) => {
   }
 });
 
+const sheetWriteQueues = new Map<string, Promise<any>>();
+async function withSheetWriteLock<T>(lockKey: string, task: () => Promise<T>): Promise<T> {
+  const prev = sheetWriteQueues.get(lockKey) || Promise.resolve();
+  const next = prev.catch(() => undefined).then(() => task());
+  sheetWriteQueues.set(lockKey, next);
+  try {
+    return await next;
+  } finally {
+    if (sheetWriteQueues.get(lockKey) === next) {
+      sheetWriteQueues.delete(lockKey);
+    }
+  }
+}
+
+const CANONICAL_HASIL_UJIAN_HEADERS = [
+  "HasilUjianID", "UjianID", "NamaUjian", "SiswaID", "NISN", "NamaSiswa", "Kelas",
+  "Benar", "Salah", "TotalSoal", "Nilai", "Ranking", "StatusTuntas", "WaktuSelesai",
+  "CreatedAt", "NilaiMentah", "Pelanggaran", "Durasi", "IdJadwal", "JawabanDetailJSON",
+  "Kosong", "Predikat", "Penalti"
+] as const;
+
+const CANONICAL_NILAI_HEADERS = [
+  "NilaiID", "SiswaID", "NISN", "NamaSiswa", "Kelas", "Mapel", "Guru", "Semester",
+  "TahunAjaran", "TipePenilaian", "SumberNilai", "JudulPenilaian", "NilaiAngka",
+  "NilaiFormatif_TP", "NilaiUTS_STS", "NilaiUAS_SAS", "NilaiAkhir", "KKM", "Predikat",
+  "CapaianKompetensi", "StatusTuntas", "Keterangan", "TanggalPenilaian", "CreatedAt", "UpdatedAt"
+] as const;
+
+const CANONICAL_LOG_UJIAN_HEADERS = [
+  "LogUjianID", "UjianID", "SiswaID", "NISN", "NamaSiswa", "Jenjang", "Kelas", "Waktu",
+  "Aktivitas", "Pelanggaran", "Token", "IPAddress", "Status", "DeviceInfo", "Browser", "Keterangan"
+] as const;
+
+const CANONICAL_JAWABAN_HEADERS = [
+  "JawabanID", "UjianID", "SiswaID", "NISN", "NamaSiswa", "Kelas", "BankSoalID",
+  "NomorSoal", "JawabanSiswa", "KunciJawaban", "IsCorrect", "Nilai", "Tanggal", "CreatedAt"
+] as const;
+
+const CANONICAL_DRAFT_JAWABAN_HEADERS = [
+  "DraftID", "UjianID", "SiswaID", "NISN", "Username", "JawabanJSON", "SisaWaktu", "LastSync", "Timestamp"
+] as const;
+
+function cleanNisnValue(val: any): string {
+  return String(val ?? "").trim().replace(/^'+/, "");
+}
+
+function formatSheetNisn(val: any): string {
+  const clean = cleanNisnValue(val);
+  if (!clean || clean === "-") return clean;
+  return "'" + clean;
+}
+
+function sanitizeNilaiRow(row: any, idx: number = 0): Record<string, any> {
+  const detail = row?.detailScores && typeof row.detailScores === "object" ? row.detailScores : null;
+  const nAkhir = Number(row?.NilaiAkhir ?? row?.nilaiAkhir ?? detail?.nilaiAkhir ?? row?.NilaiAngka ?? row?.nilai ?? 0);
+  const kkmVal = Number(row?.KKM ?? row?.kkm ?? 75) || 75;
+  const predikat = String(row?.Predikat || row?.predikat || (nAkhir >= 90 ? "A" : nAkhir >= 80 ? "B" : nAkhir >= 70 ? "C" : "D"));
+  const statusTuntas = String(row?.StatusTuntas || row?.statusTuntas || (nAkhir >= kkmVal ? "TUNTAS" : "REMEDIAL"));
+  const rawFormatif = row?.NilaiFormatif_TP ?? detail?.rataFormatif ?? row?.tp1 ?? "";
+  const rawUts = row?.NilaiUTS_STS ?? detail?.sts ?? row?.NilaiUTS ?? row?.sts ?? "";
+  const rawUas = row?.NilaiUAS_SAS ?? detail?.sas ?? row?.NilaiUAS ?? row?.sas ?? "";
+  const cleanNisn = cleanNisnValue(row?.NISN || row?.nisn || detail?.nis);
+  const siswaId = String(row?.SiswaID || row?.siswaId || row?.studentId || detail?.siswaId || cleanNisn || `SIS-${idx + 1}`).trim();
+  const mapel = String(row?.Mapel || row?.mapel || row?.mataPelajaran || "Mata Pelajaran").trim();
+  const nowIso = new Date().toISOString();
+
+  const out: Record<string, any> = {
+    NilaiID: String(row?.NilaiID || row?.id || `NIL-${Date.now()}-${idx + 1}`).trim(),
+    SiswaID: siswaId,
+    NISN: cleanNisn ? formatSheetNisn(cleanNisn) : "-",
+    NamaSiswa: String(row?.NamaSiswa || row?.namaSiswa || row?.studentName || detail?.nama || "Siswa").trim(),
+    Kelas: String(row?.Kelas || row?.kelas || "").trim(),
+    Mapel: mapel,
+    Guru: String(row?.Guru || row?.guru || "Guru Pengampu").trim(),
+    Semester: String(row?.Semester || row?.semester || "Ganjil").trim(),
+    TahunAjaran: String(row?.TahunAjaran || row?.tahunAjaran || "2026/2027").trim(),
+    TipePenilaian: String(row?.TipePenilaian || row?.tipePenilaian || row?.SumberPenilaian || "FORMATIF_DAN_SUMATIF").trim(),
+    SumberNilai: String(row?.SumberNilai || row?.sumberNilai || row?.SumberPenilaian || "Buku Nilai Guru").trim(),
+    JudulPenilaian: String(row?.JudulPenilaian || row?.judulPenilaian || mapel).trim(),
+    NilaiAngka: Number.isFinite(Number(row?.NilaiAngka)) ? Number(row.NilaiAngka) : nAkhir,
+    NilaiFormatif_TP: rawFormatif !== undefined && rawFormatif !== null ? String(rawFormatif) : "",
+    NilaiUTS_STS: rawUts !== undefined && rawUts !== null ? String(rawUts) : "",
+    NilaiUAS_SAS: rawUas !== undefined && rawUas !== null ? String(rawUas) : "",
+    NilaiAkhir: nAkhir,
+    KKM: kkmVal,
+    Predikat: predikat,
+    CapaianKompetensi: String(row?.CapaianKompetensi || row?.capaianKompetensi || row?.ketercapaian || "").trim(),
+    StatusTuntas: statusTuntas,
+    Keterangan: String(row?.Keterangan || row?.keterangan || "").trim(),
+    TanggalPenilaian: String(row?.TanggalPenilaian || row?.tanggalPenilaian || nowIso.slice(0, 10)).slice(0, 10),
+    CreatedAt: String(row?.CreatedAt || row?.createdAt || nowIso),
+    UpdatedAt: String(row?.UpdatedAt || row?.updatedAt || nowIso)
+  };
+  return out;
+}
+
+function dedupeAndSanitizeNilaiRows(rows: any[]): Record<string, any>[] {
+  const map = new Map<string, Record<string, any>>();
+  (rows || []).forEach((r: any, idx: number) => {
+    const clean = sanitizeNilaiRow(r, idx);
+    const key = [
+      cleanNisnValue(clean.NISN) || clean.SiswaID,
+      clean.Mapel.toLowerCase(),
+      clean.Semester.toLowerCase(),
+      clean.TahunAjaran,
+      clean.TipePenilaian.toLowerCase()
+    ].join("::");
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, clean);
+    } else {
+      const prevT = Date.parse(existing.UpdatedAt || existing.CreatedAt || "") || 0;
+      const currT = Date.parse(clean.UpdatedAt || clean.CreatedAt || "") || 0;
+      if (currT >= prevT) {
+        map.set(key, { ...existing, ...clean, NilaiID: existing.NilaiID || clean.NilaiID });
+      }
+    }
+  });
+  return Array.from(map.values());
+}
+
+function sanitizeLogUjianRow(row: any, idx: number = 0): Record<string, any> {
+  const cleanNisn = cleanNisnValue(row?.NISN || row?.nisn || row?.username);
+  const nowIso = new Date().toISOString();
+  return {
+    LogUjianID: String(row?.LogUjianID || row?.id || `LOG-CBT-${Date.now()}-${idx + 1}`).trim(),
+    UjianID: String(row?.UjianID || row?.ujianId || row?.idUjian || row?.idJadwal || "-").trim(),
+    SiswaID: String(row?.SiswaID || row?.siswaId || cleanNisn || "-").trim(),
+    NISN: cleanNisn ? formatSheetNisn(cleanNisn) : "-",
+    NamaSiswa: String(row?.NamaSiswa || row?.namaSiswa || row?.nama || "Siswa").trim(),
+    Jenjang: String(row?.Jenjang || row?.jenjang || "SMA").trim(),
+    Kelas: String(row?.Kelas || row?.kelas || "-").trim(),
+    Waktu: String(row?.Waktu || row?.waktu || row?.Timestamp || nowIso).trim(),
+    Aktivitas: String(row?.Aktivitas || row?.aktivitas || "Aktivitas Ujian CBT").trim(),
+    Pelanggaran: Number(row?.Pelanggaran ?? row?.pelanggaran ?? 0) || 0,
+    Token: String(row?.Token || row?.token || "-").trim(),
+    IPAddress: String(row?.IPAddress || row?.ipAddress || "127.0.0.1").trim(),
+    Status: String(row?.Status || row?.status || "SELESAI").trim().toUpperCase(),
+    DeviceInfo: String(row?.DeviceInfo || row?.deviceInfo || "Web Browser").trim(),
+    Browser: String(row?.Browser || row?.browser || "Portal CBT").trim(),
+    Keterangan: String(row?.Keterangan || row?.keterangan || "").trim()
+  };
+}
+
+function dedupeAndSanitizeLogUjianRows(rows: any[]): Record<string, any>[] {
+  const map = new Map<string, Record<string, any>>();
+  (rows || []).forEach((r: any, idx: number) => {
+    const clean = sanitizeLogUjianRow(r, idx);
+    const nisnKey = cleanNisnValue(clean.NISN) || clean.SiswaID || clean.NamaSiswa.toLowerCase();
+    const ujianKey = (clean.UjianID && clean.UjianID !== "-") ? clean.UjianID.toLowerCase() : `nama:${clean.NamaSiswa.toLowerCase()}`;
+    const statusKey = clean.Status || "SELESAI";
+    // For SELESAI status, strictly 1 row per (UjianID, Student); for active/violation logs keep unique by (UjianID, Student, Status) or LogUjianID
+    const dedupeKey = statusKey === "SELESAI"
+      ? `${ujianKey}::${nisnKey}::SELESAI`
+      : `${ujianKey}::${nisnKey}::${statusKey}::${clean.LogUjianID}`;
+
+    const existing = map.get(dedupeKey);
+    if (!existing) {
+      map.set(dedupeKey, clean);
+    } else {
+      const prevScore = (existing.UjianID !== "-" ? 2 : 0) + (Date.parse(existing.Waktu || "") ? 1 : 0);
+      const currScore = (clean.UjianID !== "-" ? 2 : 0) + (Date.parse(clean.Waktu || "") ? 1 : 0);
+      if (currScore >= prevScore) {
+        map.set(dedupeKey, { ...existing, ...clean, LogUjianID: existing.LogUjianID.startsWith("LOG-CBT-") ? existing.LogUjianID : clean.LogUjianID });
+      }
+    }
+  });
+  return Array.from(map.values());
+}
+
+function sanitizeJawabanRow(row: any, idx: number = 0): Record<string, any> {
+  const cleanNisn = cleanNisnValue(row?.NISN || row?.nisn);
+  const nowIso = new Date().toISOString();
+  const formatVal = (v: any) => {
+    if (v === undefined || v === null || v === "") return "-";
+    if (typeof v === "object") {
+      try { return JSON.stringify(v); } catch { return String(v); }
+    }
+    return String(v);
+  };
+  const nomorSoal = Number(row?.NomorSoal ?? row?.nomorSoal ?? row?.no ?? idx + 1) || (idx + 1);
+  const ujianId = String(row?.UjianID || row?.ujianId || row?.idUjian || "-").trim();
+  const jawabanId = String(row?.JawabanID || row?.id || `JAW-${ujianId}-${cleanNisn || row?.SiswaID || "SIS"}-${nomorSoal}`).trim();
+  return {
+    JawabanID: jawabanId,
+    UjianID: ujianId,
+    SiswaID: String(row?.SiswaID || row?.siswaId || cleanNisn || "-").trim(),
+    NISN: cleanNisn ? formatSheetNisn(cleanNisn) : "-",
+    NamaSiswa: String(row?.NamaSiswa || row?.namaSiswa || "Siswa").trim(),
+    Kelas: String(row?.Kelas || row?.kelas || "-").trim(),
+    BankSoalID: String(row?.BankSoalID || row?.bankSoalId || ujianId).trim(),
+    NomorSoal: nomorSoal,
+    JawabanSiswa: formatVal(row?.JawabanSiswa ?? row?.jawabanSiswa ?? row?.jawaban),
+    KunciJawaban: formatVal(row?.KunciJawaban ?? row?.kunciJawaban ?? row?.kunci),
+    IsCorrect: String(row?.IsCorrect || (row?.isCorrect ? "BENAR" : "SALAH")).trim().toUpperCase(),
+    Nilai: Number(row?.Nilai ?? row?.nilai ?? (row?.isCorrect ? (row?.bobot || 1) : 0)) || 0,
+    Tanggal: String(row?.Tanggal || row?.tanggal || nowIso.slice(0, 10)).slice(0, 10),
+    CreatedAt: String(row?.CreatedAt || row?.createdAt || nowIso)
+  };
+}
+
+function sanitizeDraftJawabanRow(row: any, idx: number = 0): Record<string, any> {
+  const cleanNisn = cleanNisnValue(row?.NISN || row?.nisn || row?.SiswaID || row?.siswaId || row?.Username || row?.username);
+  const ujianId = String(row?.UjianID || row?.ujianId || row?.TugasID || row?.tugasId || "").trim();
+  const siswaId = String(row?.SiswaID || row?.siswaId || cleanNisn || "").trim();
+  const nowIso = new Date().toISOString();
+  let jawabanJsonStr = "";
+  if (typeof row?.JawabanJSON === "string" && row.JawabanJSON.trim()) {
+    jawabanJsonStr = row.JawabanJSON;
+  } else {
+    const rawAnswers = row?.AnswersJSON ?? row?.answers ?? row?.Jawaban ?? {};
+    let parsedAns: any = rawAnswers;
+    if (typeof rawAnswers === "string") {
+      try { parsedAns = JSON.parse(rawAnswers); } catch { parsedAns = rawAnswers; }
+    }
+    jawabanJsonStr = JSON.stringify({
+      targetId: ujianId,
+      tugasId: row?.TugasID || row?.tugasId || undefined,
+      mode: row?.mode || (row?.TugasID || row?.tugasId ? "penugasan" : "cbt"),
+      namaSiswa: row?.NamaSiswa || row?.namaSiswa || "",
+      kelas: row?.Kelas || row?.kelas || "",
+      currentIndex: Number(row?.CurrentIndex ?? row?.currentIndex ?? 0) || 0,
+      status: row?.Status || row?.status || "SEDANG_DIKERJAKAN",
+      answers: parsedAns || {}
+    });
+  }
+  const timestamp = String(row?.Timestamp || row?.timestamp || row?.UpdatedAt || row?.updatedAt || nowIso);
+  return {
+    DraftID: String(row?.DraftID || row?.draftId || row?.id || `DFT-${ujianId || "UNK"}-${cleanNisn || idx + 1}`).trim(),
+    UjianID: ujianId || "-",
+    SiswaID: siswaId || cleanNisn || "-",
+    NISN: cleanNisn ? formatSheetNisn(cleanNisn) : "-",
+    Username: String(row?.Username || row?.username || row?.NamaSiswa || row?.namaSiswa || cleanNisn || "Siswa").trim(),
+    JawabanJSON: jawabanJsonStr,
+    SisaWaktu: Number(row?.SisaWaktu ?? row?.sisaWaktu ?? 0) || 0,
+    LastSync: String(row?.LastSync || row?.lastSync || row?.UpdatedAt || nowIso),
+    Timestamp: timestamp
+  };
+}
+
+function pruneAndDedupeDraftRows(
+  rows: any[],
+  removeTargetIds?: string[],
+  removeStudentKeys?: string[]
+): Record<string, any>[] {
+  const targetRemoveSet = new Set((removeTargetIds || []).map((t) => String(t || "").trim().toLowerCase()).filter(Boolean));
+  const studentRemoveSet = new Set((removeStudentKeys || []).map((s) => cleanNisnValue(s).toLowerCase()).filter(Boolean));
+  const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  const dedupeMap = new Map<string, Record<string, any>>();
+
+  (rows || []).forEach((r: any, idx: number) => {
+    const clean = sanitizeDraftJawabanRow(r, idx);
+    let parsedMeta: any = null;
+    try {
+      parsedMeta = JSON.parse(clean.JawabanJSON);
+    } catch {}
+    const effectiveTarget = String(parsedMeta?.targetId || parsedMeta?.tugasId || clean.UjianID || "").trim();
+    const effectiveTargetLower = effectiveTarget.toLowerCase();
+    const cleanNisnLower = cleanNisnValue(clean.NISN).toLowerCase();
+    const siswaIdLower = cleanNisnValue(clean.SiswaID).toLowerCase();
+    const statusUpper = String(parsedMeta?.status || r?.Status || r?.status || "").trim().toUpperCase();
+
+    // Remove completed or explicitly cleared student+exam drafts
+    if (statusUpper === "SELESAI" || statusUpper === "SUBMITTED") return;
+    if (
+      targetRemoveSet.size > 0 &&
+      studentRemoveSet.size > 0 &&
+      targetRemoveSet.has(effectiveTargetLower) &&
+      (studentRemoveSet.has(cleanNisnLower) || studentRemoveSet.has(siswaIdLower))
+    ) {
+      return;
+    }
+
+    // Prune stale drafts (> 7 days)
+    const tsMs = Date.parse(clean.LastSync || clean.Timestamp || "");
+    if (Number.isFinite(tsMs) && tsMs > 0 && nowMs - tsMs > maxAgeMs) {
+      return;
+    }
+
+    const key = `${effectiveTargetLower || clean.DraftID}::${cleanNisnLower || siswaIdLower || clean.Username.toLowerCase()}`;
+    const existing = dedupeMap.get(key);
+    if (!existing) {
+      dedupeMap.set(key, clean);
+    } else {
+      const prevTs = Date.parse(existing.LastSync || existing.Timestamp || "") || 0;
+      const currTs = tsMs || 0;
+      if (currTs >= prevTs) {
+        dedupeMap.set(key, clean);
+      }
+    }
+  });
+
+  return Array.from(dedupeMap.values());
+}
+
 // Helper to retrieve complete existing sheet rows reliably from GAS GET_SHEET (authoritative raw values), gviz CSV, or GID CSV
 async function getFullSheetRows(
   sheetName: string,
   spreadsheetId: string,
   scriptUrl: string,
-  options?: { strict?: boolean; rawDates?: boolean; rawAuthoritative?: boolean }
+  options?: { strict?: boolean; rawDates?: boolean; rawAuthoritative?: boolean; preferCacheMs?: number }
 ): Promise<any[]> {
   const upper = sheetName.trim().toUpperCase();
   const canonicalSheetName = resolveCanonicalSheetName(sheetName);
@@ -3468,6 +3764,14 @@ async function getFullSheetRows(
   const isStrict = options?.strict === true;
   const keepRawDates = options?.rawDates === true;
   const rawAuthoritative = options?.rawAuthoritative === true;
+  const preferCacheMs = options?.preferCacheMs || 0;
+
+  if (!isStrict && !rawAuthoritative && preferCacheMs > 0) {
+    const freshCached = sheetDataCache.get(cacheKey);
+    if (freshCached && Array.isArray(freshCached.rows) && (Date.now() - freshCached.timestamp < preferCacheMs)) {
+      return mergeWithRecentUpdates(upper, freshCached.rows);
+    }
+  }
 
   // 1. Prefer GAS GET_SHEET FIRST when scriptUrl is configured: returns raw numbers (e.g. 2700000 instead of "2.700.000")
   // and untampered string/date values without Google GViz type-inference dropping mixed-type cells.
@@ -5464,7 +5768,7 @@ app.post("/api/absensi/clear", async (req, res) => {
 // Dedicated endpoint to submit student CBT exam results directly and safely to Google Spreadsheet
 app.post("/api/cbt/submit-ujian", async (req, res) => {
   try {
-    const { submission, jawabanDetail, logUjian, scriptUrl: customScriptUrl, spreadsheetId: customSsId } = req.body;
+    const { submission, jawabanDetail: rawJawabanDetail, scriptUrl: customScriptUrl, spreadsheetId: customSsId } = req.body;
     const settings = readSettings();
     const scriptUrl = customScriptUrl || settings.scriptUrl || DEFAULT_SETTINGS.scriptUrl;
     const spreadsheetId = customSsId || settings.spreadsheetId || DEFAULT_SETTINGS.spreadsheetId;
@@ -5474,140 +5778,223 @@ app.post("/api/cbt/submit-ujian", async (req, res) => {
     }
 
     const sUjianId = String(submission.idUjian || submission.UjianID || submission.ujianId || submission.idJadwal || '-').trim();
-    const sNisn = String(submission.nisn || submission.NISN || submission.username || '').trim().replace(/^'+/, '');
+    const sIdJadwal = String(submission.idJadwal || submission.IdJadwal || sUjianId).trim();
+    const sNisn = cleanNisnValue(submission.nisn || submission.NISN || submission.username);
     const sNama = String(submission.namaSiswa || submission.NamaSiswa || submission.name || 'Siswa').trim();
     const sKelas = String(submission.kelas || submission.Kelas || '').trim();
     const sMapel = String(submission.mapel || submission.Mapel || submission.namaUjian || 'Ujian').trim();
     const sNilai = Number(submission.nilaiAkhir ?? submission.NilaiAkhir ?? submission.nilai ?? submission.Nilai ?? 0);
+    const sNilaiMentah = Number(submission.nilaiMentah ?? submission.NilaiMentah ?? sNilai);
     const sBenar = Number(submission.benar ?? submission.Benar ?? submission.jmlBenar ?? 0);
     const sSalah = Number(submission.salah ?? submission.Salah ?? submission.jmlSalah ?? 0);
     const sTotal = Number(submission.totalSoal ?? submission.TotalSoal ?? (sBenar + sSalah) ?? 0);
+    const sKosong = Number(submission.kosong ?? submission.Kosong ?? Math.max(0, sTotal - (sBenar + sSalah)));
     const sStatus = String(submission.status || submission.Status || submission.statusTuntas || (sNilai >= 65 ? 'LULUS' : 'REMEDIAL')).trim();
     const sPelanggaran = Number(submission.pelanggaran || submission.Pelanggaran || 0);
+    const sPenalti = Number(submission.penalti || submission.Penalti || 0);
     const sDurasi = String(submission.durasi || submission.Durasi || submission.durasiPengerjaan || '30 Menit');
     const sTahun = String(submission.tahunAjaran || submission.TahunAjaran || '2026/2027');
     const sSemester = String(submission.semester || submission.Semester || 'Ganjil');
     const sNowIso = new Date().toISOString();
-    const sSiswaId = String(submission.siswaId || submission.SiswaID || sNisn || '').replace(/^SIS_/, '');
+    const sSiswaId = String(submission.siswaId || submission.SiswaID || submission.studentId || sNisn || '').replace(/^SIS_/, '').trim();
     const idHasil = String(submission.HasilUjianID || submission.idHasil || submission.id || `HSL-${Date.now()}`);
-    const sEssayScore = submission.skorEsai !== undefined && submission.skorEsai !== null ? Number(submission.skorEsai) : undefined;
-    const sEssayStatus = String(submission.statusPenilaianEsai || '').trim();
-    const sEssayFeedback = String(submission.alasanNilaiAi || '').trim();
     const allowOverwrite = Boolean(submission.allowOverwrite);
+    const jawabanDetail = Array.isArray(rawJawabanDetail) && rawJawabanDetail.length > 0
+      ? rawJawabanDetail
+      : (Array.isArray(submission.jawabanDetail) ? submission.jawabanDetail : []);
 
-    // 1. Sinkronisasi Sheet HASIL_UJIAN
-    const existingHasil = await getFullSheetRows('HASIL_UJIAN', spreadsheetId, scriptUrl);
-    const existingSameExam = existingHasil.find((h: any) => {
-      const hUjian = String(h.UjianID || h.ujianId || h.idUjian || '').trim();
-      const hNisn = String(h.NISN || h.nisn || '').trim().replace(/^'+/, '');
-      return Boolean(hUjian && hNisn && hUjian === sUjianId && hNisn === sNisn);
-    });
-    if (existingSameExam && !allowOverwrite && String(existingSameExam.StatusTuntas || '').trim() !== '') {
-      const existingNilai = Number(existingSameExam.Nilai ?? existingSameExam.nilaiAkhir ?? sNilai);
-      return res.json({
-        success: true,
-        alreadySubmitted: true,
-        message: `Hasil ujian ${sNama} (${sMapel}) sudah tercatat sebelumnya dan dilindungi dari penimpaan ganda.`,
-        idHasil: existingSameExam.HasilUjianID || existingSameExam.idHasil || idHasil,
-        nilai: existingNilai,
-        status: existingSameExam.StatusTuntas || sStatus,
-        totalHasilRows: existingHasil.length
-      });
-    }
-
-    const hasilRow: Record<string, any> = {
-      HasilUjianID: idHasil,
-      UjianID: sUjianId,
-      NamaUjian: sMapel,
-      SiswaID: sSiswaId,
-      NISN: "'" + sNisn,
-      NamaSiswa: sNama,
-      Kelas: sKelas,
-      Benar: sBenar,
-      Salah: sSalah,
-      TotalSoal: sTotal,
-      Nilai: sNilai,
-      Ranking: 1,
-      StatusTuntas: sStatus,
-      WaktuSelesai: sNowIso,
-      CreatedAt: sNowIso,
-      ...(sEssayScore !== undefined ? { SkorEsai: sEssayScore } : {}),
-      ...(sEssayStatus ? { StatusPenilaianEsai: sEssayStatus } : {}),
-      ...(sEssayFeedback ? { AlasanNilaiAi: sEssayFeedback } : {})
+    const pushSheetToGas = async (tableName: string, dataRows: any[], forceTruncate = false) => {
+      recentSheetUpdates.set(tableName, { rows: dataRows, timestamp: Date.now() });
+      sheetDataCache.set(`${spreadsheetId}:${tableName}`, { rows: dataRows, timestamp: Date.now() });
+      if (!scriptUrl) return;
+      return safeFetchGAS(scriptUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "syncData",
+          table: tableName,
+          data: dataRows,
+          spreadsheetId,
+          ...(forceTruncate ? { forceTruncate: true, forceWipeEmpty: true } : {})
+        })
+      }, 25000);
     };
 
-    // Update or append in HASIL_UJIAN
-    let foundHasilIdx = -1;
-    for (let i = 0; i < existingHasil.length; i++) {
-      const h = existingHasil[i];
-      const hUjian = String(h.UjianID || h.ujianId || h.idUjian || '').trim();
-      const hNisn = String(h.NISN || h.nisn || '').trim().replace(/^'+/, '');
-      const hId = String(h.HasilUjianID || h.idHasil || h.id || '').trim();
-      if ((hUjian && hNisn && hUjian === sUjianId && hNisn === sNisn) || (hId && hId === idHasil)) {
-        foundHasilIdx = i;
-        break;
+    const resultPayload = await withSheetWriteLock(`CBT_SUBMIT:${spreadsheetId}`, async () => {
+      // Baca seluruh sheet terkait secara paralel (menggunakan fresh cache 25 detik untuk mencegah bottleneck GET berulang)
+      const [existingHasil, existingNilai, existingLogs, existingJawaban, existingDrafts] = await Promise.all([
+        getFullSheetRows('HASIL_UJIAN', spreadsheetId, scriptUrl, { preferCacheMs: 25000 }).catch(() => []),
+        getFullSheetRows('NILAI', spreadsheetId, scriptUrl, { preferCacheMs: 25000 }).catch(() => []),
+        getFullSheetRows('LOG_UJIAN', spreadsheetId, scriptUrl, { preferCacheMs: 25000 }).catch(() => []),
+        getFullSheetRows('JAWABAN', spreadsheetId, scriptUrl, { preferCacheMs: 25000 }).catch(() => []),
+        getFullSheetRows('DRAFT_JAWABAN', spreadsheetId, scriptUrl, { preferCacheMs: 25000 }).catch(() => [])
+      ]);
+
+      const matchHasilEntry = (h: any) => {
+        const hUjian = String(h.UjianID || h.ujianId || h.idUjian || '').trim();
+        const hNisn = cleanNisnValue(h.NISN || h.nisn);
+        return Boolean(hUjian && sNisn && (hUjian === sUjianId || hUjian === sIdJadwal) && hNisn === sNisn);
+      };
+
+      const existingSameExam = existingHasil.find(matchHasilEntry);
+
+      // Siapkan pembersihan DRAFT_JAWABAN & LOG_UJIAN & JAWABAN bahkan saat duplicate-guard aktif
+      const nextDrafts = pruneAndDedupeDraftRows(
+        existingDrafts,
+        [sUjianId, sIdJadwal],
+        [sNisn, sSiswaId]
+      );
+      const draftsChanged = nextDrafts.length !== existingDrafts.length;
+
+      const buildNewJawabanRows = () => {
+        if (!Array.isArray(jawabanDetail) || jawabanDetail.length === 0) return [];
+        return jawabanDetail.map((jd: any, idx: number) => sanitizeJawabanRow({
+          JawabanID: `JAW-${sUjianId}-${sNisn || sSiswaId}-${jd.nomorSoal || jd.no || idx + 1}`,
+          UjianID: sUjianId,
+          SiswaID: sSiswaId || sNisn,
+          NISN: sNisn,
+          NamaSiswa: sNama,
+          Kelas: sKelas,
+          BankSoalID: submission.bankSoalId || sUjianId,
+          NomorSoal: jd.nomorSoal || jd.no || idx + 1,
+          JawabanSiswa: jd.jawabanSiswa ?? jd.jawaban ?? '-',
+          KunciJawaban: jd.kunci ?? jd.kunciJawaban ?? '-',
+          IsCorrect: jd.isCorrect ? 'BENAR' : 'SALAH',
+          Nilai: jd.isCorrect ? (jd.bobot || 1) : 0,
+          Tanggal: sNowIso.slice(0, 10),
+          CreatedAt: sNowIso
+        }, idx));
+      };
+
+      const hasJawabanForStudent = existingJawaban.some((ej: any) => {
+        const jUjian = String(ej.UjianID || ej.ujianId || '').trim();
+        const jNisn = cleanNisnValue(ej.NISN || ej.nisn);
+        return (jUjian === sUjianId || jUjian === sIdJadwal) && jNisn === sNisn;
+      });
+
+      if (existingSameExam && !allowOverwrite && String(existingSameExam.StatusTuntas || '').trim() !== '') {
+        const repairPromises: Promise<any>[] = [];
+
+        if (!hasJawabanForStudent && jawabanDetail.length > 0) {
+          const newJawabanRows = buildNewJawabanRows();
+          const existingKeySet = new Set(newJawabanRows.map((nj: any) => nj.JawabanID));
+          const finalJawabanRows = [
+            ...existingJawaban.filter((ej: any) => !existingKeySet.has(ej.JawabanID || ej.id)).map((ej: any, i: number) => sanitizeJawabanRow(ej, i)),
+            ...newJawabanRows
+          ];
+          repairPromises.push(pushSheetToGas('JAWABAN', finalJawabanRows));
+        }
+        if (draftsChanged) {
+          repairPromises.push(pushSheetToGas('DRAFT_JAWABAN', nextDrafts, nextDrafts.length === 0));
+        }
+
+        const dedupedLogs = dedupeAndSanitizeLogUjianRows(existingLogs);
+        if (dedupedLogs.length !== existingLogs.length) {
+          repairPromises.push(pushSheetToGas('LOG_UJIAN', dedupedLogs));
+        }
+
+        if (repairPromises.length > 0) {
+          await Promise.allSettled(repairPromises);
+        }
+
+        const existingNilaiVal = Number(existingSameExam.Nilai ?? existingSameExam.nilaiAkhir ?? sNilai);
+        return {
+          status: 200,
+          body: {
+            success: true,
+            alreadySubmitted: true,
+            message: `Hasil ujian ${sNama} (${sMapel}) sudah tercatat sebelumnya dan dilindungi dari penimpaan ganda.`,
+            idHasil: existingSameExam.HasilUjianID || existingSameExam.idHasil || idHasil,
+            nilai: existingNilaiVal,
+            status: existingSameExam.StatusTuntas || sStatus,
+            totalHasilRows: existingHasil.length
+          }
+        };
       }
-    }
 
-    const finalHasilRows = [...existingHasil];
-    if (foundHasilIdx >= 0) {
-      finalHasilRows[foundHasilIdx] = { ...finalHasilRows[foundHasilIdx], ...hasilRow };
-    } else {
-      finalHasilRows.push(hasilRow);
-    }
-
-    // Update RAM cache
-    recentSheetUpdates.set('HASIL_UJIAN', { rows: finalHasilRows, timestamp: Date.now() });
-    sheetDataCache.set(`${spreadsheetId}:HASIL_UJIAN`, { rows: finalHasilRows, timestamp: Date.now() });
-
-    // Push to GAS
-    await safeFetchGAS(scriptUrl, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({
-        action: "syncData",
-        table: "HASIL_UJIAN",
-        data: finalHasilRows,
-        spreadsheetId
-      })
-    });
-
-    // 2. Sinkronisasi Sheet NILAI (Buku Nilai Guru & Rapor)
-    try {
-      const existingNilai = await getFullSheetRows('NILAI', spreadsheetId, scriptUrl);
       const predikat = sNilai >= 90 ? 'A' : (sNilai >= 80 ? 'B' : (sNilai >= 70 ? 'C' : 'D'));
+      const jawabanJsonStr = jawabanDetail.length > 0
+        ? JSON.stringify(jawabanDetail)
+        : (existingSameExam?.JawabanDetailJSON || '[]');
+
+      // 1. Canonical HASIL_UJIAN row (23 kolom sesuai Code.gs)
+      const hasilRow: Record<string, any> = {
+        HasilUjianID: existingSameExam?.HasilUjianID || idHasil,
+        UjianID: sUjianId,
+        NamaUjian: String(submission.namaUjian || sMapel).trim(),
+        SiswaID: sSiswaId || sNisn,
+        NISN: formatSheetNisn(sNisn),
+        NamaSiswa: sNama,
+        Kelas: sKelas,
+        Benar: sBenar,
+        Salah: sSalah,
+        TotalSoal: sTotal,
+        Nilai: sNilai,
+        Ranking: Number(existingSameExam?.Ranking || 1),
+        StatusTuntas: sStatus,
+        WaktuSelesai: sNowIso,
+        CreatedAt: existingSameExam?.CreatedAt || sNowIso,
+        NilaiMentah: sNilaiMentah,
+        Pelanggaran: sPelanggaran,
+        Durasi: sDurasi,
+        IdJadwal: sIdJadwal,
+        JawabanDetailJSON: jawabanJsonStr,
+        Kosong: sKosong,
+        Predikat: predikat,
+        Penalti: sPenalti
+      };
+
+      const finalHasilRows = [...existingHasil];
+      const foundHasilIdx = finalHasilRows.findIndex((h: any) => {
+        const hId = String(h.HasilUjianID || h.idHasil || h.id || '').trim();
+        return matchHasilEntry(h) || (hId && hId === idHasil);
+      });
+      if (foundHasilIdx >= 0) {
+        finalHasilRows[foundHasilIdx] = { ...finalHasilRows[foundHasilIdx], ...hasilRow };
+      } else {
+        finalHasilRows.push(hasilRow);
+      }
+
+      // 2. Canonical NILAI row (25 kolom sesuai Code.gs, dibersihkan & dipisah menurut TipePenilaian)
+      const sanitizedExistingNilai = dedupeAndSanitizeNilaiRows(existingNilai);
+      const jenisAsesmenStr = String(submission.jenisAsesmen || submission.namaUjian || sMapel).toUpperCase();
+      const isSts = jenisAsesmenStr.includes('STS') || jenisAsesmenStr.includes('UTS');
+      const isSas = jenisAsesmenStr.includes('SAS') || jenisAsesmenStr.includes('UAS');
+      const targetTipePenilaian = 'UJIAN_CBT';
+
+      const foundNilaiIdx = sanitizedExistingNilai.findIndex((n: any) => {
+        const nNisn = cleanNisnValue(n.NISN);
+        const nSid = String(n.SiswaID || '').trim();
+        const nMapel = String(n.Mapel || '').trim().toLowerCase();
+        const nSem = String(n.Semester || 'Ganjil').trim().toLowerCase();
+        const nTa = String(n.TahunAjaran || sTahun).trim();
+        const nTipe = String(n.TipePenilaian || '').trim().toUpperCase();
+        const sameStudent = (sNisn && nNisn === sNisn) || (sSiswaId && nSid === sSiswaId);
+        return sameStudent && nMapel === sMapel.toLowerCase() && nSem === sSemester.toLowerCase() && nTa === sTahun && nTipe === targetTipePenilaian;
+      });
+
       const statusKetuntasan = sNilai >= 75 ? 'TUNTAS' : 'REMEDIAL';
-      const capaian = sNilai >= 75 
+      const capaian = sNilai >= 75
         ? `Menunjukkan penguasaan sangat baik dalam capaian materi ${sMapel}.`
         : `Perlu pendampingan dan remedial lebih lanjut pada materi ${sMapel}.`;
 
-      let foundNilaiIdx = -1;
-      for (let j = 0; j < existingNilai.length; j++) {
-        const n = existingNilai[j];
-        const nNisn = String(n.NISN || n.nisn || '').trim().replace(/^'+/, '');
-        const nMapel = String(n.Mapel || n.mapel || '').trim().toLowerCase();
-        if (nNisn === sNisn && nMapel === sMapel.toLowerCase()) {
-          foundNilaiIdx = j;
-          break;
-        }
-      }
-
-      const nilaiRecord = {
-        NilaiID: `NIL_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        SiswaID: sSiswaId,
-        NISN: "'" + sNisn,
+      const nilaiRecord = sanitizeNilaiRow({
+        NilaiID: foundNilaiIdx >= 0 ? sanitizedExistingNilai[foundNilaiIdx].NilaiID : `NIL_CBT_${sUjianId}_${sNisn || sSiswaId}`,
+        SiswaID: sSiswaId || sNisn,
+        NISN: sNisn,
         NamaSiswa: sNama,
         Kelas: sKelas,
         Mapel: sMapel,
         Guru: submission.guru || 'Guru Pengampu',
         Semester: sSemester,
         TahunAjaran: sTahun,
-        TipePenilaian: submission.jenisAsesmen || 'SUMATIF',
+        TipePenilaian: targetTipePenilaian,
         SumberNilai: 'Ujian CBT Online',
-        JudulPenilaian: sMapel,
+        JudulPenilaian: String(submission.namaUjian || sMapel).trim(),
         NilaiAngka: sNilai,
-        NilaiUTS_STS: sMapel.toUpperCase().includes('STS') || String(submission.jenisAsesmen || '').includes('STS') ? sNilai : '',
-        NilaiUAS_SAS: sMapel.toUpperCase().includes('SAS') || String(submission.jenisAsesmen || '').includes('SAS') ? sNilai : '',
+        NilaiFormatif_TP: '',
+        NilaiUTS_STS: isSts ? sNilai : (isSas ? '' : sNilai),
+        NilaiUAS_SAS: isSas ? sNilai : '',
         NilaiAkhir: sNilai,
         KKM: 75,
         Predikat: predikat,
@@ -5615,42 +6002,24 @@ app.post("/api/cbt/submit-ujian", async (req, res) => {
         StatusTuntas: statusKetuntasan,
         Keterangan: `Selesai CBT (Benar: ${sBenar}, Salah: ${sSalah}, Pelanggaran: ${sPelanggaran})`,
         TanggalPenilaian: sNowIso.slice(0, 10),
-        CreatedAt: sNowIso,
+        CreatedAt: foundNilaiIdx >= 0 ? sanitizedExistingNilai[foundNilaiIdx].CreatedAt : sNowIso,
         UpdatedAt: sNowIso
-      };
+      });
 
-      const finalNilaiRows = [...existingNilai];
+      const finalNilaiRows = [...sanitizedExistingNilai];
       if (foundNilaiIdx >= 0) {
-        finalNilaiRows[foundNilaiIdx] = { ...finalNilaiRows[foundNilaiIdx], ...nilaiRecord, NilaiID: finalNilaiRows[foundNilaiIdx].NilaiID || nilaiRecord.NilaiID };
+        finalNilaiRows[foundNilaiIdx] = nilaiRecord;
       } else {
         finalNilaiRows.push(nilaiRecord);
       }
 
-      recentSheetUpdates.set('NILAI', { rows: finalNilaiRows, timestamp: Date.now() });
-      sheetDataCache.set(`${spreadsheetId}:NILAI`, { rows: finalNilaiRows, timestamp: Date.now() });
-
-      await safeFetchGAS(scriptUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          action: "syncData",
-          table: "NILAI",
-          data: finalNilaiRows,
-          spreadsheetId
-        })
-      });
-    } catch (eNilai) {
-      console.warn("[CBT Submit Ujian] Auto-sync NILAI error:", eNilai);
-    }
-
-    // 3. Sinkronisasi Sheet LOG_UJIAN (Pengawasan & Log Proktor)
-    try {
-      const existingLogs = await getFullSheetRows('LOG_UJIAN', spreadsheetId, scriptUrl);
-      const newLogRecord = {
-        LogUjianID: `LOG-CBT-${Date.now()}`,
+      // 3. Canonical LOG_UJIAN (16 kolom, deduplikasi per UjianID + NISN + Status SELESAI agar tidak pernah ganda)
+      const cleanLogs = dedupeAndSanitizeLogUjianRows(existingLogs);
+      const newLogRecord = sanitizeLogUjianRow({
+        LogUjianID: `LOG-CBT-${sUjianId}-${sNisn || sSiswaId}`,
         UjianID: sUjianId,
-        SiswaID: sSiswaId,
-        NISN: "'" + sNisn,
+        SiswaID: sSiswaId || sNisn,
+        NISN: sNisn,
         NamaSiswa: sNama,
         Jenjang: submission.jenjang || 'SMA',
         Kelas: sKelas,
@@ -5659,78 +6028,60 @@ app.post("/api/cbt/submit-ujian", async (req, res) => {
         Pelanggaran: sPelanggaran,
         Token: submission.token || '-',
         IPAddress: req.ip || '127.0.0.1',
-        Status: 'SELESAI'
-      };
-
-      const finalLogRows = [...existingLogs, newLogRecord];
-      recentSheetUpdates.set('LOG_UJIAN', { rows: finalLogRows, timestamp: Date.now() });
-      sheetDataCache.set(`${spreadsheetId}:LOG_UJIAN`, { rows: finalLogRows, timestamp: Date.now() });
-
-      await safeFetchGAS(scriptUrl, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-          action: "syncData",
-          table: "LOG_UJIAN",
-          data: finalLogRows,
-          spreadsheetId
-        })
+        Status: 'SELESAI',
+        DeviceInfo: 'Portal Siswa CBT',
+        Browser: String(req.headers['user-agent'] || 'Web').slice(0, 80),
+        Keterangan: `Durasi: ${sDurasi}`
       });
-    } catch (eLog) {
-      console.warn("[CBT Submit Ujian] Auto-sync LOG_UJIAN error:", eLog);
-    }
+      const finalLogRows = dedupeAndSanitizeLogUjianRows([...cleanLogs, newLogRecord]);
 
-    // 4. Sinkronisasi Sheet JAWABAN (Lembar Jawaban Siswa) jika ada rincian soal
-    if (Array.isArray(jawabanDetail) && jawabanDetail.length > 0) {
-      try {
-        const existingJawaban = await getFullSheetRows('JAWABAN', spreadsheetId, scriptUrl);
-        const newJawabanRows = jawabanDetail.map((jd: any, idx: number) => ({
-          JawabanID: `JAW-${sUjianId}-${sNisn}-${jd.nomorSoal || jd.no || idx + 1}`,
-          UjianID: sUjianId,
-          SiswaID: sSiswaId,
-          NISN: "'" + sNisn,
-          NamaSiswa: sNama,
-          Kelas: sKelas,
-          BankSoalID: submission.bankSoalId || sUjianId,
-          NomorSoal: jd.nomorSoal || jd.no || idx + 1,
-          JawabanSiswa: jd.jawabanSiswa || jd.jawaban || '-',
-          KunciJawaban: jd.kunci || jd.kunciJawaban || '-',
-          IsCorrect: jd.isCorrect ? 'BENAR' : 'SALAH',
-          Nilai: jd.isCorrect ? (jd.bobot || 1) : 0,
-          Tanggal: sNowIso.slice(0, 10),
-          CreatedAt: sNowIso
-        }));
-
+      // 4. Canonical JAWABAN (14 kolom)
+      let finalJawabanRows: any[] | null = null;
+      if (Array.isArray(jawabanDetail) && jawabanDetail.length > 0) {
+        const newJawabanRows = buildNewJawabanRows();
         const existingKeySet = new Set(newJawabanRows.map((nj: any) => nj.JawabanID));
-        const filteredPrevJawaban = existingJawaban.filter((ej: any) => !existingKeySet.has(ej.JawabanID || ej.id));
-        const finalJawabanRows = [...filteredPrevJawaban, ...newJawabanRows];
-
-        recentSheetUpdates.set('JAWABAN', { rows: finalJawabanRows, timestamp: Date.now() });
-        sheetDataCache.set(`${spreadsheetId}:JAWABAN`, { rows: finalJawabanRows, timestamp: Date.now() });
-
-        await safeFetchGAS(scriptUrl, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            action: "syncData",
-            table: "JAWABAN",
-            data: finalJawabanRows,
-            spreadsheetId
-          })
-        });
-      } catch (eJawaban) {
-        console.warn("[CBT Submit Ujian] Auto-sync JAWABAN error:", eJawaban);
+        const filteredPrevJawaban = existingJawaban
+          .filter((ej: any) => !existingKeySet.has(ej.JawabanID || ej.id))
+          .map((ej: any, i: number) => sanitizeJawabanRow(ej, i));
+        finalJawabanRows = [...filteredPrevJawaban, ...newJawabanRows];
       }
-    }
 
-    return res.json({
-      success: true,
-      message: `Hasil ujian ${sNama} (${sMapel}) berhasil disimpan & disinkronkan ke Google Spreadsheet (Sheet HASIL_UJIAN, NILAI, LOG_UJIAN)!`,
-      idHasil,
-      nilai: sNilai,
-      status: sStatus,
-      totalHasilRows: finalHasilRows.length
+      // 5. Kirim seluruh sheet ke GAS SECARA PARALEL agar proses submit selesai cepat (~2-4 detik, bukan >30 detik)
+      const pushTasks: Promise<any>[] = [
+        pushSheetToGas('HASIL_UJIAN', finalHasilRows),
+        pushSheetToGas('NILAI', finalNilaiRows),
+        pushSheetToGas('LOG_UJIAN', finalLogRows)
+      ];
+      if (finalJawabanRows) {
+        pushTasks.push(pushSheetToGas('JAWABAN', finalJawabanRows));
+      }
+      if (draftsChanged) {
+        pushTasks.push(pushSheetToGas('DRAFT_JAWABAN', nextDrafts, nextDrafts.length === 0));
+      }
+
+      const pushResults = await Promise.allSettled(pushTasks);
+      pushResults.forEach((r, idx) => {
+        if (r.status === 'rejected') {
+          console.warn(`[CBT Submit Ujian] Parallel sync task #${idx} warning:`, r.reason);
+        }
+      });
+
+      return {
+        status: 200,
+        body: {
+          success: true,
+          message: `Hasil ujian ${sNama} (${sMapel}) berhasil disimpan & disinkronkan ke Google Spreadsheet (Sheet HASIL_UJIAN, NILAI, LOG_UJIAN, JAWABAN)!`,
+          idHasil: hasilRow.HasilUjianID,
+          nilai: sNilai,
+          status: sStatus,
+          totalHasilRows: finalHasilRows.length,
+          savedJawabanCount: finalJawabanRows ? jawabanDetail.length : 0,
+          prunedDrafts: existingDrafts.length - nextDrafts.length
+        }
+      };
     });
+
+    return res.status(resultPayload.status).json(resultPayload.body);
   } catch (error: any) {
     console.error("[CBT Submit Ujian Error]:", error);
     res.status(500).json({ success: false, error: error.message || "Gagal menyimpan hasil ujian ke Google Spreadsheet" });
@@ -9279,7 +9630,7 @@ KEMBALIKAN HANYA JSON MURNI TANPA MARKDOWN DENGAN SKEMA PERSIS:
   }
 });
 
-// Autosave Penugasan / CBT Draft to DRAFT_JAWABAN
+// Autosave Penugasan / CBT Draft to DRAFT_JAWABAN (canonical 9 columns & serialized write lock)
 app.post("/api/penugasan/draft", async (req, res) => {
   try {
     const {
@@ -9292,13 +9643,14 @@ app.post("/api/penugasan/draft", async (req, res) => {
       kelas,
       answers,
       currentIndex = 0,
+      remainingSeconds = 0,
       status = "SEDANG_DIKERJAKAN",
       scriptUrl: customScriptUrl,
       spreadsheetId: customSsId
     } = req.body || {};
 
     const targetId = String(tugasId || ujianId || "").trim();
-    const cleanNisn = String(nisn || siswaId || "").trim().replace(/^'+/, "");
+    const cleanNisn = cleanNisnValue(nisn || siswaId);
     if (!targetId || !cleanNisn) {
       return res.status(400).json({ success: false, error: "tugasId/ujianId dan siswaId/nisn wajib ada." });
     }
@@ -9307,51 +9659,52 @@ app.post("/api/penugasan/draft", async (req, res) => {
     const scriptUrl = customScriptUrl || settings.scriptUrl || DEFAULT_SETTINGS.scriptUrl;
     const spreadsheetId = customSsId || settings.spreadsheetId || DEFAULT_SETTINGS.spreadsheetId;
     const nowIso = new Date().toISOString();
-
     const keyId = draftId || `DFT-${targetId}-${cleanNisn}`;
-    const existingDrafts = await getFullSheetRows("DRAFT_JAWABAN", spreadsheetId, scriptUrl);
-    const nextRow = {
-      DraftID: keyId,
-      TugasID: targetId,
-      UjianID: ujianId || targetId,
-      SiswaID: siswaId || cleanNisn,
-      NISN: "'" + cleanNisn,
-      NamaSiswa: namaSiswa || "Siswa",
-      Kelas: kelas || "",
-      CurrentIndex: Number(currentIndex) || 0,
-      Status: status,
-      AnswersJSON: typeof answers === "string" ? answers : JSON.stringify(answers || {}),
-      UpdatedAt: nowIso
-    };
 
-    const idx = existingDrafts.findIndex(
-      (d: any) =>
-        String(d.DraftID || "") === keyId ||
-        (String(d.TugasID || d.UjianID || "") === targetId &&
-          String(d.NISN || d.SiswaID || "").replace(/^'+/, "") === cleanNisn)
-    );
-    const updated = [...existingDrafts];
-    if (idx >= 0) updated[idx] = { ...updated[idx], ...nextRow };
-    else updated.push(nextRow);
+    const result = await withSheetWriteLock(`DRAFT_JAWABAN:${spreadsheetId}`, async () => {
+      const existingDrafts = await getFullSheetRows("DRAFT_JAWABAN", spreadsheetId, scriptUrl, { preferCacheMs: 30000 }).catch(() => []);
+      const nextCanonicalRow = sanitizeDraftJawabanRow({
+        DraftID: keyId,
+        UjianID: ujianId || targetId,
+        TugasID: tugasId || undefined,
+        SiswaID: siswaId || cleanNisn,
+        NISN: cleanNisn,
+        Username: namaSiswa || cleanNisn || "Siswa",
+        NamaSiswa: namaSiswa || "Siswa",
+        Kelas: kelas || "",
+        CurrentIndex: Number(currentIndex) || 0,
+        Status: status,
+        SisaWaktu: Number(remainingSeconds) || 0,
+        answers: answers || {},
+        LastSync: nowIso,
+        Timestamp: nowIso
+      });
 
-    recentSheetUpdates.set("DRAFT_JAWABAN", { rows: updated, timestamp: Date.now() });
-    sheetDataCache.set(`${spreadsheetId}:DRAFT_JAWABAN`, { rows: updated, timestamp: Date.now() });
+      const updated = pruneAndDedupeDraftRows([...existingDrafts, nextCanonicalRow]);
+      recentSheetUpdates.set("DRAFT_JAWABAN", { rows: updated, timestamp: Date.now() });
+      sheetDataCache.set(`${spreadsheetId}:DRAFT_JAWABAN`, { rows: updated, timestamp: Date.now() });
 
-    await safeFetchGAS(scriptUrl, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({
-        action: "syncData",
-        table: "DRAFT_JAWABAN",
-        data: updated,
-        spreadsheetId
-      })
-    }, 20000);
+      if (scriptUrl) {
+        await safeFetchGAS(scriptUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "syncData",
+            table: "DRAFT_JAWABAN",
+            data: updated,
+            spreadsheetId
+          })
+        }, 20000);
+      }
+
+      return { savedAt: nowIso, count: updated.length };
+    });
 
     return res.json({
       success: true,
       draftId: keyId,
-      savedAt: nowIso,
+      savedAt: result.savedAt,
+      totalDrafts: result.count,
       statusSync: "TERSIMPAN"
     });
   } catch (err: any) {
@@ -9360,7 +9713,7 @@ app.post("/api/penugasan/draft", async (req, res) => {
   }
 });
 
-// Submit Penugasan Answers to PENGUMPULAN_TUGAS + NILAI (protects duplicate submission)
+// Submit Penugasan Answers to PENGUMPULAN_TUGAS + prune completed draft from DRAFT_JAWABAN
 app.post("/api/penugasan/submit", async (req, res) => {
   try {
     const { submission, allowOverwrite = false, scriptUrl: customScriptUrl, spreadsheetId: customSsId } = req.body || {};
@@ -9374,7 +9727,8 @@ app.post("/api/penugasan/submit", async (req, res) => {
     const nowIso = new Date().toISOString();
 
     const tugasId = String(submission.TugasID || submission.tugasId || "").trim();
-    const nisn = String(submission.NISN || submission.nisn || submission.SiswaID || submission.siswaId || "").trim().replace(/^'+/, "");
+    const nisn = cleanNisnValue(submission.NISN || submission.nisn || submission.SiswaID || submission.siswaId);
+    const siswaId = String(submission.SiswaID || nisn).trim();
     const nama = String(submission.NamaSiswa || submission.namaSiswa || "Siswa").trim();
     const kelas = String(submission.Kelas || submission.kelas || "").trim();
     const mapel = String(submission.Mapel || submission.mapel || "Penugasan").trim();
@@ -9384,14 +9738,36 @@ app.post("/api/penugasan/submit", async (req, res) => {
       return res.status(400).json({ success: false, error: "TugasID dan NISN/SiswaID wajib diisi." });
     }
 
-    const existingSubs = await getFullSheetRows("PENGUMPULAN_TUGAS", spreadsheetId, scriptUrl);
+    const [existingSubs, existingDrafts] = await Promise.all([
+      getFullSheetRows("PENGUMPULAN_TUGAS", spreadsheetId, scriptUrl, { preferCacheMs: 25000 }).catch(() => []),
+      getFullSheetRows("DRAFT_JAWABAN", spreadsheetId, scriptUrl, { preferCacheMs: 25000 }).catch(() => [])
+    ]);
+
+    const nextDrafts = pruneAndDedupeDraftRows(existingDrafts, [tugasId], [nisn, siswaId]);
+    const draftsChanged = nextDrafts.length !== existingDrafts.length;
+
     const existingIdx = existingSubs.findIndex(
       (s: any) =>
         String(s.TugasID || s.tugasId || "") === tugasId &&
-        String(s.NISN || s.nisn || s.SiswaID || "").replace(/^'+/, "") === nisn
+        cleanNisnValue(s.NISN || s.nisn || s.SiswaID) === nisn
     );
 
     if (existingIdx >= 0 && !allowOverwrite) {
+      if (draftsChanged) {
+        recentSheetUpdates.set("DRAFT_JAWABAN", { rows: nextDrafts, timestamp: Date.now() });
+        sheetDataCache.set(`${spreadsheetId}:DRAFT_JAWABAN`, { rows: nextDrafts, timestamp: Date.now() });
+        safeFetchGAS(scriptUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "syncData",
+            table: "DRAFT_JAWABAN",
+            data: nextDrafts,
+            spreadsheetId,
+            ...(nextDrafts.length === 0 ? { forceTruncate: true, forceWipeEmpty: true } : {})
+          })
+        }, 20000).catch(() => {});
+      }
       return res.json({
         success: true,
         alreadySubmitted: true,
@@ -9407,7 +9783,7 @@ app.post("/api/penugasan/submit", async (req, res) => {
       KodeSubTugas: submission.KodeSubTugas || submission.kodeSubTugas || tugasId,
       JudulTugas: judul,
       Mapel: mapel,
-      SiswaID: submission.SiswaID || nisn,
+      SiswaID: siswaId || nisn,
       NISN: "'" + nisn,
       NamaSiswa: nama,
       Kelas: kelas,
@@ -9430,16 +9806,38 @@ app.post("/api/penugasan/submit", async (req, res) => {
     recentSheetUpdates.set("PENGUMPULAN_TUGAS", { rows: nextSubs, timestamp: Date.now() });
     sheetDataCache.set(`${spreadsheetId}:PENGUMPULAN_TUGAS`, { rows: nextSubs, timestamp: Date.now() });
 
-    await safeFetchGAS(scriptUrl, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({
-        action: "syncData",
-        table: "PENGUMPULAN_TUGAS",
-        data: nextSubs,
-        spreadsheetId
-      })
-    }, 25000);
+    const pushPromises: Promise<any>[] = [
+      safeFetchGAS(scriptUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "syncData",
+          table: "PENGUMPULAN_TUGAS",
+          data: nextSubs,
+          spreadsheetId
+        })
+      }, 25000)
+    ];
+
+    if (draftsChanged) {
+      recentSheetUpdates.set("DRAFT_JAWABAN", { rows: nextDrafts, timestamp: Date.now() });
+      sheetDataCache.set(`${spreadsheetId}:DRAFT_JAWABAN`, { rows: nextDrafts, timestamp: Date.now() });
+      pushPromises.push(
+        safeFetchGAS(scriptUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "syncData",
+            table: "DRAFT_JAWABAN",
+            data: nextDrafts,
+            spreadsheetId,
+            ...(nextDrafts.length === 0 ? { forceTruncate: true, forceWipeEmpty: true } : {})
+          })
+        }, 20000)
+      );
+    }
+
+    await Promise.allSettled(pushPromises);
 
     return res.json({
       success: true,

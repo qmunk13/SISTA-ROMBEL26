@@ -99,6 +99,7 @@ export async function syncDraftToServer(params: {
   kelas: string;
   answers: Record<string, any>;
   currentIndex: number;
+  remainingSeconds?: number;
 }): Promise<{ ok: boolean; status: DraftSyncState }> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return { ok: false, status: 'OFFLINE' };
@@ -116,6 +117,7 @@ export async function syncDraftToServer(params: {
         kelas: params.kelas,
         answers: params.answers,
         currentIndex: params.currentIndex,
+        remainingSeconds: params.remainingSeconds ?? 0,
         status: 'SEDANG_DIKERJAKAN',
         scriptUrl: getStoredGasUrl()
       })
@@ -346,8 +348,21 @@ export async function submitPenugasanComplete(params: {
         String(r.NISN || r.nisn || r.SiswaID || '').replace(/^'+/, '') === cleanNisn)
   );
   const nextList = [submissionPayload, ...filtered];
-  db.set('hasil_tugas_kbm', nextList);
-  db.set('PENGUMPULAN_TUGAS', nextList);
+  db.set('hasil_tugas_kbm', nextList, { skipPush: true });
+  db.set('PENGUMPULAN_TUGAS', nextList, { skipPush: true });
+
+  // Prune completed draft from local draft cache too
+  for (const draftKey of ['exam_drafts', 'cbt_draft_answers']) {
+    const drafts = (db.get(draftKey) as any[]) || [];
+    if (Array.isArray(drafts) && drafts.length > 0) {
+      const cleanedDrafts = drafts.filter((d: any) => {
+        const dEx = String(d.TugasID || d.tugasId || d.UjianID || d.ujianId || '').trim();
+        const dNisn = String(d.NISN || d.nisn || d.SiswaID || d.siswaId || '').replace(/^'+/, '').trim();
+        return !(dEx === tugasId && dNisn === cleanNisn);
+      });
+      db.set(draftKey, cleanedDrafts, { skipPush: true });
+    }
+  }
 
   const studentDraftKey = cleanNisn || studentId || namaSiswa;
 

@@ -1,5 +1,16 @@
 import React from 'react';
-import { RaporSiswaBundle } from '../../../lib/raporMerdekaEngine';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  Cell,
+} from 'recharts';
+import { RaporSiswaBundle, getDefaultKktpConfig } from '../../../lib/raporMerdekaEngine';
 
 interface CoverProps {
   bundle: RaporSiswaBundle;
@@ -834,6 +845,141 @@ export const LegerNilaiView: React.FC<LegerProps> = ({
                 <td className="p-1.5 border border-slate-300 text-center font-mono">{b.absence.sakit}</td>
                 <td className="p-1.5 border border-slate-300 text-center font-mono">{b.absence.izin}</td>
                 <td className="p-1.5 border border-slate-300 text-center font-mono">{b.absence.alpa}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+interface GrafikNilaiProps {
+  bundle: RaporSiswaBundle;
+  semesterLabel: string;
+  tahunPelajaran: string;
+}
+
+export const GrafikNilaiSiswaView: React.FC<GrafikNilaiProps> = ({
+  bundle,
+  semesterLabel,
+  tahunPelajaran,
+}) => {
+  const kktp = getDefaultKktpConfig();
+  const chartData = bundle.grades.map((g, idx) => ({
+    no: idx + 1,
+    mapel: g.mapel,
+    shortMapel: g.mapel.length > 14 ? `${g.mapel.slice(0, 13)}…` : g.mapel,
+    nilai: typeof g.nilaiAkhir === 'number' ? g.nilaiAkhir : 0,
+    hasScore: typeof g.nilaiAkhir === 'number',
+    predikat: g.predikat,
+  }));
+
+  return (
+    <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-md text-slate-950 printable-card max-w-[920px] mx-auto space-y-6">
+      <div className="text-center border-b-2 border-slate-900 pb-3 space-y-1">
+        <p className="text-xs font-bold uppercase tracking-widest text-slate-600">
+          {bundle.identitasSekolah.namaSekolah}
+        </p>
+        <h3 className="text-base font-black uppercase tracking-wide text-slate-950">
+          GRAFIK CAPAIAN NILAI RAPOR MURID
+        </h3>
+        <p className="text-xs text-slate-600 font-medium">
+          {bundle.identitasMurid.namaLengkap} &bull; {bundle.jenjangInfo.kelasLabel} &bull; Semester {semesterLabel} ({tahunPelajaran})
+        </p>
+      </div>
+
+      <div className="h-[320px] w-full bg-slate-50/70 rounded-2xl border border-slate-200 p-4 print:bg-white">
+        {chartData.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-xs text-slate-400">
+            Belum ada mata pelajaran untuk ditampilkan pada grafik.
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} margin={{ top: 16, right: 20, left: 0, bottom: 48 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+              <XAxis
+                dataKey="shortMapel"
+                angle={-25}
+                textAnchor="end"
+                height={60}
+                tick={{ fontSize: 10, fill: '#334155', fontWeight: 600 }}
+              />
+              <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#475569' }} />
+              <Tooltip
+                formatter={(value: any, _name: any, props: any) => [
+                  props?.payload?.hasScore ? `${value} (${props?.payload?.predikat || '-'})` : 'Belum ada nilai',
+                  props?.payload?.mapel || 'Nilai Akhir',
+                ]}
+              />
+              <ReferenceLine
+                y={kktp.kktpBatasTuntas}
+                stroke="#ef4444"
+                strokeDasharray="4 4"
+                label={{
+                  value: `KKTP ${kktp.kktpBatasTuntas}`,
+                  position: 'right',
+                  fill: '#dc2626',
+                  fontSize: 10,
+                  fontWeight: 700,
+                }}
+              />
+              <Bar dataKey="nilai" radius={[6, 6, 0, 0]} maxBarSize={42}>
+                {chartData.map((entry, idx) => (
+                  <Cell
+                    key={`cell-${idx}`}
+                    fill={
+                      !entry.hasScore
+                        ? '#cbd5e1'
+                        : entry.nilai >= kktp.sangatBaikMin
+                          ? '#059669'
+                          : entry.nilai >= kktp.kktpBatasTuntas
+                            ? '#2563eb'
+                            : '#f59e0b'
+                    }
+                  />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+
+      <table className="w-full text-xs border border-slate-300 border-collapse">
+        <thead>
+          <tr className="bg-slate-100 font-bold text-slate-800">
+            <th className="p-2 border border-slate-300 text-center w-12">No</th>
+            <th className="p-2 border border-slate-300 text-left">Mata Pelajaran</th>
+            <th className="p-2 border border-slate-300 text-center w-24">Nilai Akhir</th>
+            <th className="p-2 border border-slate-300 text-center w-24">Predikat</th>
+            <th className="p-2 border border-slate-300 text-center w-36">Status KKTP ({kktp.kktpBatasTuntas})</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bundle.grades.map((g, idx) => {
+            const hasVal = typeof g.nilaiAkhir === 'number';
+            const tuntas = hasVal && (g.nilaiAkhir as number) >= kktp.kktpBatasTuntas;
+            return (
+              <tr key={g.mapel + idx} className="hover:bg-slate-50">
+                <td className="p-2 border border-slate-300 text-center font-mono">{idx + 1}</td>
+                <td className="p-2 border border-slate-300 font-semibold text-slate-900">{g.mapel}</td>
+                <td className="p-2 border border-slate-300 text-center font-mono font-bold">
+                  {hasVal ? g.nilaiAkhir : '-'}
+                </td>
+                <td className="p-2 border border-slate-300 text-center font-bold">{g.predikat}</td>
+                <td className="p-2 border border-slate-300 text-center">
+                  {hasVal ? (
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        tuntas ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      {tuntas ? 'Tuntas' : 'Perlu Bimbingan'}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">-</span>
+                  )}
+                </td>
               </tr>
             );
           })}

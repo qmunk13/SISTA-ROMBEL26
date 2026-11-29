@@ -8,8 +8,8 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const distGasDir = path.join(rootDir, 'dist-gas');
 const assetsDir = path.join(distGasDir, 'assets');
-const outIndexPath = path.join(rootDir, 'Index.html');
 const partsDir = path.join(rootDir, 'gas-parts');
+const outIndexPath = path.join(partsDir, 'Index_Single.html');
 
 const FALLBACK_ICON_DATA_URI =
   'data:image/svg+xml;utf8,' +
@@ -59,7 +59,7 @@ function splitStringSafely(str, maxBytes) {
 
 function main() {
   console.log('[GAS Build] Memulai build single-bundle untuk Google Apps Script...');
-  execSync('npx vite build --config vite.config.gas.ts', {
+  execSync('npx vite build --mode gas', {
     cwd: rootDir,
     stdio: 'inherit',
     env: { ...process.env, NODE_ENV: 'production' },
@@ -111,12 +111,12 @@ function main() {
       () => `    ${gasBootScript}\n    <script type="text/javascript">\n${combinedJs}\n    </script>\n  </body>`
     );
 
-  fs.writeFileSync(outIndexPath, monolithicHtml, 'utf8');
-
   fs.mkdirSync(partsDir, { recursive: true });
   for (const oldFile of fs.readdirSync(partsDir)) {
     fs.unlinkSync(path.join(partsDir, oldFile));
   }
+
+  fs.writeFileSync(outIndexPath, monolithicHtml, 'utf8');
 
   const PART_LIMIT = 900 * 1024;
   const jsChunks = splitStringSafely(combinedJs, PART_LIMIT);
@@ -186,7 +186,7 @@ function main() {
   fs.rmSync(distGasDir, { recursive: true, force: true });
 
   console.log(`[GAS Build] Selesai!`);
-  console.log(`  - Index.html (Tunggal): ${(manifest.monolithicBytes / 1024 / 1024).toFixed(2)} MB -> ${outIndexPath}`);
+  console.log(`  - Index_Single.html (Tunggal): ${(manifest.monolithicBytes / 1024 / 1024).toFixed(2)} MB -> ${outIndexPath}`);
   console.log(`  - Modular parts (${manifest.parts.length} file): ${partsDir}`);
 }
 

@@ -2228,43 +2228,94 @@ function submitHasilUjian(dataUjian) {
     var shHasil = ss.getSheetByName('HASIL_UJIAN');
     var shLog = ss.getSheetByName('LOG_UJIAN');
 
+    var nowFormatted = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
+    var cleanNisn = String(dataUjian.nisn || '').replace(/^'+/, '').trim();
+    var ujianId = String(dataUjian.idUjian || dataUjian.ujianId || dataUjian.idJadwal || 'UJN').trim();
     var idHasil = 'HSL-' + new Date().getTime();
-    
-    shHasil.appendRow([
-      idHasil,
-      dataUjian.idAsesmen || 'AS-01',
-      dataUjian.idUjian,
-      dataUjian.jenjang || 'SMA',
-      dataUjian.kelas,
-      dataUjian.mapel,
-      dataUjian.nisn,
-      dataUjian.namaSiswa,
-      dataUjian.nilaiMentah,
-      dataUjian.benar,
-      dataUjian.salah,
-      dataUjian.totalSoal,
-      dataUjian.pelanggaran || 0,
-      dataUjian.waktuMulai || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss'),
-      dataUjian.status || 'SELESAI',
-      dataUjian.tahunAjaran || '2026/2027',
-      dataUjian.nilaiAkhir,
-      Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss'),
-      dataUjian.durasi || '30 Menit',
-      dataUjian.idJadwal
-    ]);
 
-    shLog.appendRow([
-      'LOG-' + new Date().getTime(),
-      dataUjian.nisn,
-      dataUjian.namaSiswa,
-      dataUjian.jenjang || 'SMA',
-      dataUjian.kelas,
-      'SELESAI',
-      Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss'),
-      dataUjian.pelanggaran || 0,
-      dataUjian.token || '-',
-      dataUjian.idJadwal
-    ]);
+    if (shHasil) {
+      var hData = shHasil.getDataRange().getValues();
+      var duplicateRow = -1;
+      for (var hr = 1; hr < hData.length; hr++) {
+        var rowUjian = String(hData[hr][1] || '').trim();
+        var rowNisn = String(hData[hr][4] || '').replace(/^'+/, '').trim();
+        if (cleanNisn && rowNisn === cleanNisn && rowUjian === ujianId) {
+          duplicateRow = hr + 1;
+          break;
+        }
+      }
+
+      var hasilRow = [
+        idHasil,
+        ujianId,
+        dataUjian.namaUjian || dataUjian.mapel || 'Ujian CBT',
+        dataUjian.siswaId || cleanNisn,
+        cleanNisn ? "'" + cleanNisn : '',
+        dataUjian.namaSiswa || 'Siswa',
+        dataUjian.kelas || '-',
+        Number(dataUjian.benar || 0),
+        Number(dataUjian.salah || 0),
+        Number(dataUjian.totalSoal || 0),
+        Number(dataUjian.nilaiAkhir || 0),
+        1,
+        dataUjian.status || (Number(dataUjian.nilaiAkhir || 0) >= 75 ? 'Tuntas' : 'Belum Tuntas'),
+        nowFormatted,
+        nowFormatted,
+        Number(dataUjian.nilaiMentah || dataUjian.nilaiAkhir || 0),
+        Number(dataUjian.pelanggaran || 0),
+        dataUjian.durasi || '30 Menit',
+        dataUjian.idJadwal || ujianId,
+        typeof dataUjian.jawabanDetail === 'string' ? dataUjian.jawabanDetail : JSON.stringify(dataUjian.jawabanDetail || []),
+        Number(dataUjian.kosong || 0),
+        dataUjian.predikat || '',
+        Number(dataUjian.penalti || 0)
+      ];
+
+      if (duplicateRow > 1) {
+        shHasil.getRange(duplicateRow, 1, 1, hasilRow.length).setValues([hasilRow]);
+      } else {
+        shHasil.appendRow(hasilRow);
+      }
+    }
+
+    if (shLog) {
+      var lData = shLog.getDataRange().getValues();
+      var dupLogRow = -1;
+      for (var lr = 1; lr < lData.length; lr++) {
+        var lUjian = String(lData[lr][1] || '').trim();
+        var lNisn = String(lData[lr][3] || '').replace(/^'+/, '').trim();
+        var lAct = String(lData[lr][8] || lData[lr][12] || '').toUpperCase();
+        if (cleanNisn && lNisn === cleanNisn && lUjian === ujianId && lAct.indexOf('SELESAI') !== -1) {
+          dupLogRow = lr + 1;
+          break;
+        }
+      }
+
+      var logRow = [
+        'LOG-' + new Date().getTime(),
+        ujianId,
+        dataUjian.siswaId || cleanNisn,
+        cleanNisn ? "'" + cleanNisn : '',
+        dataUjian.namaSiswa || 'Siswa',
+        dataUjian.jenjang || 'SMA',
+        dataUjian.kelas || '-',
+        nowFormatted,
+        'SELESAI',
+        Number(dataUjian.pelanggaran || 0),
+        dataUjian.token || '-',
+        dataUjian.ipAddress || '-',
+        'SELESAI',
+        dataUjian.deviceInfo || 'Web CBT',
+        dataUjian.browser || 'Browser',
+        'Submit Ujian CBT (Nilai: ' + Number(dataUjian.nilaiAkhir || 0) + ')'
+      ];
+
+      if (dupLogRow > 1) {
+        shLog.getRange(dupLogRow, 1, 1, logRow.length).setValues([logRow]);
+      } else {
+        shLog.appendRow(logRow);
+      }
+    }
 
     return { status: 'success', message: 'Hasil ujian berhasil disimpan!', idHasil: idHasil, nilaiAkhir: dataUjian.nilaiAkhir };
   } catch (err) {
@@ -3353,7 +3404,7 @@ function doPost(e) {
           sHeaders = ensureSiswaAnnualYearHeaders_(targetSheet, sRecords);
         }
         // Otomatis tambahkan kolom header baru hanya jika sheet bukan sheet master inti terproteksi
-        var protectedMasterSheets = ['BIAYA', 'SISWA', 'GURU', 'KELAS', 'JENJANG', 'MAPEL', 'JURUSAN', 'TAHUN_AJARAN', 'TAHUNAJARAN', 'SEMESTER', 'TAGIHAN', 'PEMBAYARAN', 'TABUNGAN', 'KAS', 'USERS'];
+        var protectedMasterSheets = ['BIAYA', 'SISWA', 'GURU', 'KELAS', 'JENJANG', 'MAPEL', 'JURUSAN', 'TAHUN_AJARAN', 'TAHUNAJARAN', 'SEMESTER', 'TAGIHAN', 'PEMBAYARAN', 'TABUNGAN', 'KAS', 'USERS', 'HASIL_UJIAN', 'NILAI', 'LOG_UJIAN', 'JAWABAN', 'DRAFT_JAWABAN'];
         var upperTblSync = String(sTableName || '').toUpperCase().trim();
         if (protectedMasterSheets.indexOf(upperTblSync) === -1) {
           var existingHeadersUpper = sHeaders.map(function(h) { return String(h || '').toUpperCase().trim(); });
@@ -5373,20 +5424,44 @@ function submitJawabanDanNilai(payload) {
       } catch (errNilai) {}
     }
 
-    // 5. Catat ke Sheet LOG_UJIAN
+    // 5. Catat ke Sheet LOG_UJIAN (16 kolom kanonik + anti-duplikat)
     if (shLog) {
-      shLog.appendRow([
+      var lData2 = shLog.getDataRange().getValues();
+      var dupLogRow2 = -1;
+      for (var lr2 = 1; lr2 < lData2.length; lr2++) {
+        var lUjian2 = String(lData2[lr2][1] || '').trim();
+        var lNisn2 = String(lData2[lr2][3] || '').replace(/^'+/, '').trim();
+        var lAct2 = String(lData2[lr2][8] || lData2[lr2][12] || '').toUpperCase();
+        if (cleanNisn && lNisn2 === cleanNisn && lUjian2 === idUjian && lAct2.indexOf('SELESAI') !== -1) {
+          dupLogRow2 = lr2 + 1;
+          break;
+        }
+      }
+
+      var logRow2 = [
         'LOG-' + new Date().getTime(),
-        "'" + cleanNisn,
+        idUjian,
+        payload.siswaId || cleanNisn,
+        cleanNisn ? "'" + cleanNisn : '',
         payload.namaSiswa || 'Siswa',
         payload.jenjang || 'SD',
         payload.kelas || 'Kelas 4',
-        status,
         nowFormatted,
+        'SELESAI',
         pelanggaran,
         payload.token || '-',
-        payload.idJadwal || idUjian
-      ]);
+        '-',
+        'SELESAI',
+        'Web CBT',
+        'Browser',
+        'Smart Eval CBT (' + status + ': ' + nilaiAkhir + ')'
+      ];
+
+      if (dupLogRow2 > 1) {
+        shLog.getRange(dupLogRow2, 1, 1, logRow2.length).setValues([logRow2]);
+      } else {
+        shLog.appendRow(logRow2);
+      }
     }
 
     return {

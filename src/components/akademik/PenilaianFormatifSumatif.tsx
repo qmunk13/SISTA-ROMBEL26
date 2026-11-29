@@ -495,7 +495,7 @@ export default function PenilaianFormatifSumatif() {
         Guru: guruMapel,
         Semester: selectedSemester,
         TahunAjaran: tahunAjaran,
-        TipePenilaian: 'Formatif & Sumatif Terpadu',
+        TipePenilaian: 'FORMATIF_DAN_SUMATIF',
         SumberNilai: 'Buku Nilai Guru',
         JudulPenilaian: `Evaluasi Semester ${selectedSemester} - ${selectedMapel}`,
         NilaiAngka: r.nilaiAkhir,
@@ -503,13 +503,13 @@ export default function PenilaianFormatifSumatif() {
         NilaiUTS_STS: r.sts === '' ? 0 : r.sts,
         NilaiUAS_SAS: r.sas === '' ? 0 : r.sas,
         NilaiAkhir: r.nilaiAkhir,
-        detailScores: r,
-        savedExplicitly: true,
         KKM: 75,
         Predikat: r.nilaiAkhir >= 90 ? 'A' : r.nilaiAkhir >= 80 ? 'B' : r.nilaiAkhir >= 70 ? 'C' : 'D',
         CapaianKompetensi: r.nilaiAkhir >= 75 ? 'Tercapai dengan sangat baik' : 'Perlu bimbingan pada beberapa tujuan pembelajaran',
-        StatusTuntas: r.nilaiAkhir >= 75 ? 'TUNTAS' : 'BELUM TUNTAS',
+        StatusTuntas: r.nilaiAkhir >= 75 ? 'TUNTAS' : 'REMEDIAL',
+        Keterangan: `TP:${r.rataFormatif || 0} LM:${r.rataLm || 0} STS:${r.sts || 0} SAS:${r.sas || 0}`,
         TanggalPenilaian: tanggalPenilaian,
+        CreatedAt: updatedMaster[idx]?.CreatedAt || new Date().toISOString(),
         UpdatedAt: new Date().toISOString()
       };
 

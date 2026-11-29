@@ -1,5 +1,8 @@
-import React, { useState, useMemo } from 'react';
-import { Printer, Search, X, FileText, Users, CreditCard, ClipboardCheck, Filter } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import {
+  Printer, Search, X, FileText, Users, CreditCard, ClipboardCheck,
+  Filter, RefreshCw, CheckCircle2, Clock, UserX
+} from 'lucide-react';
 import { db } from '../../data/db';
 import { useStore } from '../../store';
 import {
@@ -11,6 +14,7 @@ import {
   triggerPrint,
 } from '../../lib/utils';
 import HasilUjianTab from './HasilUjianTab';
+import KartuUjianBatchPanel from './KartuUjianBatchPanel';
 
 export type DokumenCbtMode = 'kartu-ujian' | 'berita-acara' | 'daftar-hadir' | 'lembar-jawaban';
 
@@ -24,6 +28,22 @@ function extractNum(val: any): number {
   if (typeof val === 'number' && Number.isFinite(val) && val > 0) return Math.round(val);
   const m = String(val || '').trim().match(/\d+/);
   return m ? parseInt(m[0], 10) || 0 : 0;
+}
+
+function cleanIdToken(val: any): string {
+  return String(val || '').replace(/^'+/, '').trim().toLowerCase();
+}
+
+function normalizeNameToken(val: any): string {
+  return String(val || '')
+    .toLowerCase()
+    .replace(/[.,\-_'"/\\()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeMapelToken(val: any): string {
+  return String(val || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 function resolveSessionMeta(u: any, bankMap: Map<string, any>) {
@@ -46,12 +66,20 @@ function resolveSessionMeta(u: any, bankMap: Map<string, any>) {
     tanggal: String(u?.tanggal || u?.Tanggal || u?.tglDisplay || u?.tgl || '-'),
     jamMulai: String(u?.jamMulai || u?.JamMulai || '-'),
     jamSelesai: String(u?.jamSelesai || u?.JamSelesai || '-'),
-    durasiLabel: durasiMenit > 0 ? `${durasiMenit} Menit` : (String(u?.durasi || u?.Durasi || '-')),
-    soalLabel: jumlahSoal > 0 ? `${jumlahSoal} Soal` : (String(u?.jumlahSoal || u?.JumlahSoal || '-')),
+    ruang: String(u?.ruang || u?.Ruang || u?.ruangan || u?.Ruangan || 'Ruang CBT'),
+    durasiLabel: durasiMenit > 0 ? `${durasiMenit} Menit` : String(u?.durasi || u?.Durasi || '-'),
+    soalLabel: jumlahSoal > 0 ? `${jumlahSoal} Soal` : String(u?.jumlahSoal || u?.JumlahSoal || '-'),
     token: String(u?.token || u?.Token || '-'),
     proktor: String(u?.proktor || u?.Proktor || u?.pengawas || 'Proktor / Pengawas Ruang'),
+    proktorNip: String(u?.proktorNip || u?.nipProktor || '-'),
     status: String(u?.status || u?.Status || 'Terjadwal'),
   };
+}
+
+interface AttendanceInfo {
+  label: string;
+  waktu: string;
+  type: 'selesai' | 'online' | 'belum';
 }
 
 export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: DokumenUjianTabProps) {
@@ -62,6 +90,67 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
   const [filterMapel, setFilterMapel] = useState('');
   const [selectedSessionId, setSelectedSessionId] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [dbRefresh, setDbRefresh] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const lastFetchedModeRef = useRef<string>('');
+
+  useEffect(() => {
+    const bump = () => setDbRefresh((v) => v + 1);
+    window.addEventListener('erp-db-updated', bump);
+    window.addEventListener('erp-cbt-updated', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener('erp-db-updated', bump);
+      window.removeEventListener('erp-cbt-updated', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
+
+  const handleRefreshAttendance = useCallback(async (silent: boolean = false) => {
+    setIsRefreshing(true);
+    try {
+      const [resHasil, resLog] = await Promise.all([
+        fetch('/api/sheet-data/HASIL_UJIAN?refresh=true').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/sheet-data/LOG_UJIAN?refresh=true').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+
+      let updated = false;
+      if (resHasil?.success && Array.isArray(resHasil.data)) {
+        const cleanHasil = resHasil.data.filter(
+          (r: any) => r && !r.isSimulation && (r.UjianID || r.HasilUjianID || r.NISN || r.NamaSiswa)
+        );
+        db.set('cbt_exam_results', cleanHasil, { skipPush: true });
+        db.set('hasil_ujian', cleanHasil, { skipPush: true });
+        updated = true;
+      }
+
+      if (resLog?.success && Array.isArray(resLog.data)) {
+        const cleanLogs = resLog.data.filter(
+          (l: any) => l && (l.LogUjianID || l.UjianID || l.NISN || l.NamaSiswa)
+        );
+        db.set('exam_logs', cleanLogs, { skipPush: true });
+        db.set('cbt_proktor_logs', cleanLogs, { skipPush: true });
+        updated = true;
+      }
+
+      if (updated) {
+        setDbRefresh((v) => v + 1);
+        window.dispatchEvent(new CustomEvent('erp-cbt-updated', { detail: { source: 'DokumenUjianTab' } }));
+      }
+    } catch (e) {
+      if (!silent) console.warn('[DokumenUjianTab] Refresh attendance error:', e);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  // Auto-sync HASIL_UJIAN & LOG_UJIAN once when entering Daftar Hadir or Berita Acara
+  useEffect(() => {
+    if ((docMode === 'daftar-hadir' || docMode === 'berita-acara') && lastFetchedModeRef.current !== docMode) {
+      lastFetchedModeRef.current = docMode;
+      handleRefreshAttendance(true);
+    }
+  }, [docMode, handleRefreshAttendance]);
 
   const activeStudents = useMemo(() => {
     return (students || [])
@@ -109,7 +198,7 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
       });
     }
     return map;
-  }, [ujianList]);
+  }, [ujianList, dbRefresh]);
 
   const filteredUjianList = useMemo(() => {
     return (ujianList || []).filter((u: any) => {
@@ -133,7 +222,7 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
     return activeStudents.filter((s) => {
       const sClass = String(s.class || s.kelas || '').trim();
       const sName = String(s.name || s.nama || '').toLowerCase();
-      const sNisn = String(s.nisn || s.nopdkt || '').toLowerCase();
+      const sNisn = String(s.nisn || s.nopdkt || s.nis || '').replace(/^'+/, '').toLowerCase();
 
       if (filterKelas && !matchClass(sClass, filterKelas)) return false;
 
@@ -155,39 +244,170 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
     });
   }, [activeStudents, filterKelas, filterMapel, selectedExamObj, filteredUjianList, searchTerm]);
 
-  // Real attendance/completion lookup from cbt_exam_results & cbt_live_monitoring
+  // Real attendance/completion lookup from cbt_exam_results, exam_logs & cbt_live_monitoring
   const examResults = useMemo(() => {
-    const raw = (db.get('cbt_exam_results') || db.get('hasil_ujian') || []) as any[];
-    return Array.isArray(raw) ? raw.filter((r) => !r?.isSimulation && !r?.isTugas && !r?.isPenugasan) : [];
-  }, [ujianList, docMode]);
+    const resCbt = (db.get('cbt_exam_results') as any[]) || [];
+    const resHasil = (db.get('hasil_ujian') as any[]) || [];
+    const combined = [...(Array.isArray(resCbt) ? resCbt : []), ...(Array.isArray(resHasil) ? resHasil : [])];
+    return combined.filter((r) => {
+      if (!r || r?.isSimulation || r?.isTugas || r?.isPenugasan || r?.type === 'PENUGASAN') return false;
+      const uId = String(r.UjianID || r.ujianId || r.examId || '').trim().toUpperCase();
+      const hId = String(r.HasilUjianID || r.id || '').trim().toUpperCase();
+      if (uId.startsWith('TGS') || hId.includes('TGS') || hId.startsWith('SUB-')) return false;
+      return true;
+    });
+  }, [ujianList, docMode, dbRefresh]);
 
   const liveMonitor = useMemo(() => {
     const raw = (db.get('cbt_live_monitoring') || []) as any[];
     return Array.isArray(raw) ? raw : [];
-  }, [ujianList, docMode]);
+  }, [ujianList, docMode, dbRefresh]);
 
-  const getStudentAttendanceStatus = (student: any): string => {
-    const cleanNisn = String(student.nisn || '').replace(/^'+/, '').trim();
-    const sId = String(student.id || '').trim();
-    const targetExamId = selectedSessionId ? selectedSessionId.toLowerCase() : '';
+  const examLogs = useMemo(() => {
+    const fromLogs = (db.get('exam_logs') as any[]) || [];
+    const fromProktor = (db.get('cbt_proktor_logs') as any[]) || [];
+    return [...(Array.isArray(fromLogs) ? fromLogs : []), ...(Array.isArray(fromProktor) ? fromProktor : [])].filter(Boolean);
+  }, [ujianList, docMode, dbRefresh]);
 
-    const hasResult = examResults.some((r) => {
-      const rEx = String(r.UjianID || r.idUjian || r.ujianId || r.examId || '').trim().toLowerCase();
-      if (targetExamId && rEx !== targetExamId) return false;
-      const rNisn = String(r.nisn || r.NISN || '').replace(/^'+/, '').trim();
-      const rSid = String(r.studentId || r.siswaId || '').trim();
-      return (cleanNisn && rNisn === cleanNisn) || (sId && rSid === sId);
+  // Lookup exam mapel by UjianID
+  const examMapelById = useMemo(() => {
+    const m = new Map<string, string>();
+    (ujianList || []).forEach((u: any) => {
+      const id = cleanIdToken(u?.id || u?.UjianID);
+      const mapel = normalizeMapelToken(u?.mapel || u?.Mapel);
+      if (id && mapel) m.set(id, mapel);
     });
-    if (hasResult) return 'Hadir (Selesai)';
+    return m;
+  }, [ujianList]);
 
-    const live = liveMonitor.find((p) => {
-      const pEx = String(p.examId || '').trim().toLowerCase();
-      if (targetExamId && pEx !== targetExamId) return false;
-      return (cleanNisn && String(p.nisn || '').trim() === cleanNisn) || (sId && String(p.studentId || '').trim() === sId);
+  const allowedFilteredSessionIds = useMemo(() => {
+    return new Set(
+      filteredUjianList
+        .map((u: any) => cleanIdToken(u?.id || u?.UjianID))
+        .filter((id) => Boolean(id) && id !== '-')
+    );
+  }, [filteredUjianList]);
+
+  const matchStudentIdentity = useCallback((row: any, student: any): boolean => {
+    const sIds = new Set(
+      [student?.id, student?.SiswaID, student?.nisn, student?.NISN, student?.nopdkt, student?.nis]
+        .map(cleanIdToken)
+        .filter((v) => v && v !== '-')
+    );
+    const rIds = [
+      row?.SiswaID,
+      row?.siswaId,
+      row?.studentId,
+      row?.NISN,
+      row?.nisn,
+      row?.nopdkt,
+      row?.nis,
+      row?.Username,
+    ]
+      .map(cleanIdToken)
+      .filter((v) => v && v !== '-');
+
+    if (rIds.some((id) => sIds.has(id))) return true;
+
+    const sName = normalizeNameToken(student?.name || student?.nama || student?.NamaLengkap);
+    const rName = normalizeNameToken(row?.NamaSiswa || row?.namaSiswa || row?.studentName || row?.nama || row?.name);
+    if (sName && rName && sName.length >= 3 && sName === rName) {
+      const sCls = String(student?.class || student?.kelas || '').replace(/\D/g, '');
+      const rCls = String(row?.Kelas || row?.kelas || '').replace(/\D/g, '');
+      return !sCls || !rCls || sCls === rCls;
+    }
+    return false;
+  }, []);
+
+  const doesRecordMatchFilter = useCallback(
+    (row: any): boolean => {
+      const rEx = cleanIdToken(row?.UjianID || row?.idUjian || row?.ujianId || row?.examId || row?.IdJadwal || row?.idJadwal);
+      const rJdw = cleanIdToken(row?.IdJadwal || row?.idJadwal);
+
+      if (selectedSessionId) {
+        const target = cleanIdToken(selectedSessionId);
+        return rEx === target || (Boolean(rJdw) && rJdw === target);
+      }
+
+      if (filterMapel) {
+        const targetMapel = normalizeMapelToken(filterMapel);
+        const rMapel = normalizeMapelToken(row?.Mapel || row?.mapel || (rEx ? examMapelById.get(rEx) : ''));
+        if (rMapel) {
+          if (rMapel === targetMapel) return true;
+        }
+        if (allowedFilteredSessionIds.size > 0) {
+          return (Boolean(rEx) && allowedFilteredSessionIds.has(rEx)) || (Boolean(rJdw) && allowedFilteredSessionIds.has(rJdw));
+        }
+        return false;
+      }
+
+      return true;
+    },
+    [selectedSessionId, filterMapel, examMapelById, allowedFilteredSessionIds]
+  );
+
+  const getStudentAttendanceInfo = useCallback(
+    (student: any): AttendanceInfo => {
+      // 1. Check completed exam results first
+      const matchedResult = examResults.find((r) => doesRecordMatchFilter(r) && matchStudentIdentity(r, student));
+      if (matchedResult) {
+        const rawTime = String(
+          matchedResult.WaktuSelesai || matchedResult.waktuSelesai || matchedResult.submittedAt || matchedResult.CreatedAt || ''
+        ).trim();
+        const shortTime = rawTime ? rawTime.replace('T', ' ').slice(0, 16) : '';
+        return { label: 'Hadir (Selesai)', waktu: shortTime, type: 'selesai' };
+      }
+
+      // 2. Check LOG_UJIAN / exam_logs
+      const studentLogs = examLogs.filter((l) => doesRecordMatchFilter(l) && matchStudentIdentity(l, student));
+      if (studentLogs.length > 0) {
+        const finishedLog = studentLogs.find((l) => {
+          const act = String(l.Aktivitas || l.aktivitas || l.Status || l.status || '').toUpperCase();
+          return act.includes('SELESAI') || act.includes('SUBMIT') || act.includes('LULUS') || act.includes('REMEDIAL');
+        });
+        const picked = finishedLog || studentLogs[0];
+        const rawTime = String(picked.Waktu || picked.waktu || picked.timestamp || '').trim();
+        const shortTime = rawTime ? rawTime.replace('T', ' ').slice(0, 16) : '';
+        if (finishedLog) {
+          return { label: 'Hadir (Selesai)', waktu: shortTime, type: 'selesai' };
+        }
+        return { label: 'Hadir (Online)', waktu: shortTime, type: 'online' };
+      }
+
+      // 3. Check live monitoring
+      const live = liveMonitor.find((p) => doesRecordMatchFilter(p) && matchStudentIdentity(p, student));
+      if (live) {
+        const isDone = String(live.status || '').toLowerCase() === 'selesai';
+        return {
+          label: isDone ? 'Hadir (Selesai)' : 'Hadir (Online)',
+          waktu: String(live.lastActive || '').slice(0, 16),
+          type: isDone ? 'selesai' : 'online',
+        };
+      }
+
+      return { label: 'Belum Hadir', waktu: '-', type: 'belum' };
+    },
+    [examResults, examLogs, liveMonitor, doesRecordMatchFilter, matchStudentIdentity]
+  );
+
+  const attendanceSummary = useMemo(() => {
+    let selesai = 0;
+    let online = 0;
+    let belum = 0;
+    filteredStudents.forEach((s) => {
+      const info = getStudentAttendanceInfo(s);
+      if (info.type === 'selesai') selesai += 1;
+      else if (info.type === 'online') online += 1;
+      else belum += 1;
     });
-    if (live) return live.status === 'Selesai' ? 'Hadir (Selesai)' : 'Hadir (Online)';
-    return '-';
-  };
+    return {
+      total: filteredStudents.length,
+      selesai,
+      online,
+      hadir: selesai + online,
+      belum,
+    };
+  }, [filteredStudents, getStudentAttendanceInfo]);
 
   const resetAllFilters = () => {
     setFilterKelas('');
@@ -197,6 +417,21 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
   };
 
   const hasActiveFilter = Boolean(filterKelas || filterMapel || selectedSessionId || searchTerm);
+  const selectedSessionMeta = useMemo(
+    () => (selectedExamObj ? resolveSessionMeta(selectedExamObj, bankMap) : null),
+    [selectedExamObj, bankMap]
+  );
+  const formattedToday = useMemo(() => {
+    try {
+      return new Date().toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+    } catch {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -333,108 +568,15 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
         </div>
       )}
 
-      {/* 1. KARTU PESERTA UJIAN */}
+      {/* 1. KARTU PESERTA UJIAN DEPAN & BELAKANG (210 x 160 mm) */}
       {docMode === 'kartu-ujian' && (
-        <div
-          id="printable-area"
-          className="printable-container bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5 print:border-none print:shadow-none print:p-0"
-        >
-          <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-slate-100 no-print">
-            <div>
-              <h2 className="text-base sm:text-lg font-bold text-slate-900">Cetak Kartu Peserta Ujian CBT</h2>
-              <p className="text-xs text-slate-500">
-                Menampilkan seluruh {filteredStudents.length} peserta aktif sesuai filter (siap cetak A4/F4).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={triggerPrint}
-              disabled={filteredStudents.length === 0}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5 no-print"
-            >
-              <Printer size={14} />
-              <span>Cetak Semua Kartu ({filteredStudents.length})</span>
-            </button>
-          </div>
-
-          {filteredStudents.length === 0 ? (
-            <p className="text-xs text-slate-400 p-8 text-center">
-              Tidak ada peserta didik aktif yang sesuai filter kelas/mata pelajaran.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 print:grid-cols-2 print:gap-3">
-              {filteredStudents.map((s, idx) => {
-                const sClass = String(s.class || s.kelas || '-');
-                const cleanNisn = String(s.nisn || '-').replace(/^'+/, '');
-                const noPeserta = `CBT-${String(settings.tahunPelajaran || '2627').replace(/\D/g, '').slice(0, 4)}-${String(idx + 1).padStart(4, '0')}`;
-                const sessionInfo = selectedExamObj ? resolveSessionMeta(selectedExamObj, bankMap) : null;
-
-                return (
-                  <div
-                    key={s.id || idx}
-                    className="p-4 rounded-xl border-2 border-slate-300 bg-white space-y-2.5 text-xs break-inside-avoid print:border-slate-700"
-                  >
-                    <div className="flex items-start justify-between gap-2 border-b-2 border-slate-800 pb-2">
-                      <div>
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                          {settings.schoolName || 'ROMBEL TAMBORA'}
-                        </p>
-                        <p className="font-black text-blue-800 text-xs uppercase">KARTU PESERTA UJIAN CBT</p>
-                        <p className="text-[10px] text-slate-500">TA {settings.tahunPelajaran || '2026/2027'}</p>
-                      </div>
-                      <span className="font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 tabular-nums">
-                        #{idx + 1}
-                      </span>
-                    </div>
-
-                    <div className="space-y-1 text-[11px]">
-                      <div className="flex justify-between gap-2">
-                        <span className="text-slate-500">No. Peserta</span>
-                        <span className="font-mono font-bold text-slate-900">{noPeserta}</span>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-slate-500">Nama Lengkap</span>
-                        <span className="font-bold text-slate-900 text-right">{s.name || s.nama}</span>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-slate-500">NISN / Login</span>
-                        <span className="font-mono font-semibold text-slate-800 tabular-nums">{cleanNisn}</span>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-slate-500">Kelas / Rombel</span>
-                        <span className="font-semibold text-slate-800">{formatClassLabel(sClass, true)}</span>
-                      </div>
-                      {sessionInfo && (
-                        <>
-                          <div className="flex justify-between gap-2 pt-1 border-t border-dashed border-slate-200">
-                            <span className="text-slate-500">Mata Pelajaran</span>
-                            <span className="font-bold text-blue-800 text-right">{sessionInfo.mapel}</span>
-                          </div>
-                          <div className="flex justify-between gap-2">
-                            <span className="text-slate-500">Jadwal / Token</span>
-                            <span className="font-mono font-bold text-slate-800">
-                              {sessionInfo.tanggal} ({sessionInfo.token})
-                            </span>
-                          </div>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-200 flex items-end justify-between text-[10px] text-slate-500">
-                      <span>Simpan kartu ini selama asesmen.</span>
-                      <div className="text-right">
-                        <p>Kepala Sekolah</p>
-                        <p className="font-bold text-slate-800 mt-4 underline">
-                          {settings.headmasterName || 'Kepala Sekolah'}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <KartuUjianBatchPanel
+          students={filteredStudents}
+          ujianList={ujianList}
+          filterKelas={filterKelas}
+          setFilterKelas={setFilterKelas}
+          availableClasses={availableClasses}
+        />
       )}
 
       {/* 2. BERITA ACARA PELAKSANAAN UJIAN */}
@@ -450,15 +592,26 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
                 Dokumen resmi berita acara per sesi ujian ({filteredUjianList.length} sesi ditampilkan).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={triggerPrint}
-              disabled={filteredUjianList.length === 0}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5 no-print"
-            >
-              <Printer size={14} />
-              <span>Cetak Berita Acara</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleRefreshAttendance(false)}
+                disabled={isRefreshing}
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+              >
+                <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} />
+                <span>{isRefreshing ? 'Memuat...' : 'Sinkron Status'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={triggerPrint}
+                disabled={filteredUjianList.length === 0}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+              >
+                <Printer size={14} />
+                <span>Cetak Berita Acara</span>
+              </button>
+            </div>
           </div>
 
           {filteredUjianList.length === 0 ? (
@@ -469,23 +622,29 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
             <div className="space-y-6">
               {filteredUjianList.map((u, idx) => {
                 const meta = resolveSessionMeta(u, bankMap);
+                const metaIdLower = meta.id.toLowerCase();
                 const registeredForClass = activeStudents.filter((s) => {
                   const sCls = String(s.class || s.kelas || '').trim();
                   return !meta.kelas || meta.kelas === '-' || meta.kelas.toLowerCase().includes('semua') || matchClass(sCls, meta.kelas);
                 });
                 const finishedForSession = examResults.filter((r) => {
-                  const rEx = String(r.UjianID || r.idUjian || r.ujianId || r.examId || '').trim().toLowerCase();
-                  return rEx === meta.id.toLowerCase();
+                  const rEx = cleanIdToken(r.UjianID || r.idUjian || r.ujianId || r.examId || r.IdJadwal);
+                  return rEx === metaIdLower;
+                });
+                const loggedForSession = examLogs.filter((l) => {
+                  const lEx = cleanIdToken(l.UjianID || l.idUjian || l.ujianId || l.examId || l.IdJadwal);
+                  return lEx === metaIdLower;
                 });
                 const onlineForSession = liveMonitor.filter((p) => {
-                  const pEx = String(p.examId || '').trim().toLowerCase();
-                  return pEx === meta.id.toLowerCase();
+                  const pEx = cleanIdToken(p.examId || p.UjianID);
+                  return pEx === metaIdLower;
                 });
 
                 const hadirCount = new Set([
-                  ...finishedForSession.map((r) => String(r.nisn || r.NISN || r.studentId || r.NamaSiswa || '').trim()),
-                  ...onlineForSession.map((p) => String(p.nisn || p.studentId || p.name || '').trim()),
-                ].filter(Boolean)).size;
+                  ...finishedForSession.map((r) => cleanIdToken(r.nisn || r.NISN || r.studentId || r.SiswaID || r.NamaSiswa)),
+                  ...loggedForSession.map((l) => cleanIdToken(l.nisn || l.NISN || l.SiswaID || l.NamaSiswa)),
+                  ...onlineForSession.map((p) => cleanIdToken(p.nisn || p.studentId || p.name)),
+                ].filter((v) => Boolean(v) && v !== '-')).size;
                 const totalTerdaftar = registeredForClass.length || Number(u.peserta || u.Peserta || 0);
                 const tidakHadirCount = Math.max(0, totalTerdaftar - hadirCount);
 
@@ -559,7 +718,7 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
                         <p>Proktor / Pengawas Ruang</p>
                         <div>
                           <p className="font-bold underline">{meta.proktor}</p>
-                          <p className="text-[10px] text-slate-500 font-mono">NIP. -</p>
+                          <p className="text-[10px] text-slate-500 font-mono">NIP. {meta.proktorNip}</p>
                         </div>
                       </div>
                       <div className="space-y-12">
@@ -588,18 +747,61 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900">Daftar Hadir Peserta Ujian</h2>
               <p className="text-xs text-slate-500">
-                Presensi peserta aktif ({filteredStudents.length} peserta) tersinkron dengan status CBT.
+                Presensi peserta aktif ({filteredStudents.length} peserta) tersinkron langsung dengan HASIL_UJIAN &amp; LOG_UJIAN.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={triggerPrint}
-              disabled={filteredStudents.length === 0}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5 no-print"
-            >
-              <Printer size={14} />
-              <span>Cetak Daftar Hadir</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleRefreshAttendance(false)}
+                disabled={isRefreshing}
+                className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+              >
+                <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} />
+                <span>{isRefreshing ? 'Menyinkronkan...' : 'Refresh Kehadiran'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={triggerPrint}
+                disabled={filteredStudents.length === 0}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+              >
+                <Printer size={14} />
+                <span>Cetak Daftar Hadir</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Screen Attendance Summary Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 no-print">
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-medium text-slate-500">Total Peserta</p>
+                <p className="text-lg font-bold text-slate-900 tabular-nums">{attendanceSummary.total}</p>
+              </div>
+              <Users size={18} className="text-slate-400" />
+            </div>
+            <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-medium text-emerald-700">Hadir / Selesai</p>
+                <p className="text-lg font-bold text-emerald-800 tabular-nums">{attendanceSummary.selesai}</p>
+              </div>
+              <CheckCircle2 size={18} className="text-emerald-600" />
+            </div>
+            <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-medium text-blue-700">Sedang Mengerjakan</p>
+                <p className="text-lg font-bold text-blue-800 tabular-nums">{attendanceSummary.online}</p>
+              </div>
+              <Clock size={18} className="text-blue-600" />
+            </div>
+            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-medium text-amber-700">Belum Hadir</p>
+                <p className="text-lg font-bold text-amber-800 tabular-nums">{attendanceSummary.belum}</p>
+              </div>
+              <UserX size={18} className="text-amber-600" />
+            </div>
           </div>
 
           {/* Printable Header */}
@@ -609,11 +811,55 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
             </p>
             <h3 className="text-base font-extrabold uppercase text-slate-900">DAFTAR HADIR PESERTA UJIAN CBT</h3>
             <p className="text-[11px] text-slate-600">
-              TA {settings.tahunPelajaran || '2026/2027'}
-              {filterKelas ? ` · ${formatClassLabel(filterKelas, true)}` : ' · Semua Kelas'}
-              {filterMapel ? ` · ${filterMapel}` : ' · Semua Mata Pelajaran'}
-              {selectedExamObj ? ` · Sesi ${selectedExamObj.id || selectedExamObj.UjianID} (${selectedExamObj.tanggal || ''})` : ''}
+              Tahun Pelajaran {settings.tahunPelajaran || '2026/2027'}
+              {settings.semester ? ` · Semester ${settings.semester}` : ''}
             </p>
+          </div>
+
+          {/* Printable Session Metadata Box */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-[11px] print:bg-white print:border-slate-400">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Kelas / Rombel:</span>
+              <span className="font-bold text-slate-900 text-right">
+                {selectedSessionMeta
+                  ? formatClassLabel(selectedSessionMeta.kelas, true)
+                  : filterKelas
+                    ? formatClassLabel(filterKelas, true)
+                    : 'Semua Kelas'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Mata Pelajaran:</span>
+              <span className="font-bold text-slate-900 text-right">
+                {selectedSessionMeta ? selectedSessionMeta.mapel : filterMapel || 'Semua Mata Pelajaran'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Kode / Token Sesi:</span>
+              <span className="font-mono font-bold text-slate-900 text-right">
+                {selectedSessionMeta ? `${selectedSessionMeta.id} (${selectedSessionMeta.token})` : 'Semua Sesi'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Hari / Tanggal:</span>
+              <span className="font-semibold text-slate-900 text-right">
+                {selectedSessionMeta ? selectedSessionMeta.tanggal : formattedToday}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Waktu / Ruang:</span>
+              <span className="font-semibold text-slate-900 text-right">
+                {selectedSessionMeta
+                  ? `${selectedSessionMeta.jamMulai} - ${selectedSessionMeta.jamSelesai} (${selectedSessionMeta.ruang})`
+                  : 'Sesuai Jadwal CBT'}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">Kehadiran CBT:</span>
+              <span className="font-bold text-slate-900 text-right tabular-nums">
+                {attendanceSummary.hadir} / {attendanceSummary.total} Hadir
+              </span>
+            </div>
           </div>
 
           {filteredStudents.length === 0 ? (
@@ -622,42 +868,55 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
             </p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left border-collapse border border-slate-300">
-                <thead className="bg-slate-50 text-slate-700 font-bold uppercase text-[10px]">
+              <table className="print-table w-full text-xs text-left border-collapse border border-slate-400">
+                <thead className="bg-slate-100 text-slate-800 font-bold uppercase text-[10px] print:table-header-group">
                   <tr>
-                    <th className="p-2.5 border border-slate-300 text-center w-10">No</th>
-                    <th className="p-2.5 border border-slate-300">No. PDKT / NISN</th>
-                    <th className="p-2.5 border border-slate-300">Nama Peserta</th>
-                    <th className="p-2.5 border border-slate-300">Kelas</th>
-                    <th className="p-2.5 border border-slate-300 text-center">Status CBT</th>
-                    <th className="p-2.5 border border-slate-300 text-center w-44">Tanda Tangan</th>
+                    <th className="p-2.5 border border-slate-400 text-center w-10">No</th>
+                    <th className="p-2.5 border border-slate-400 w-36">No. PDKT / NISN</th>
+                    <th className="p-2.5 border border-slate-400">Nama Peserta</th>
+                    <th className="p-2.5 border border-slate-400 w-24">Kelas</th>
+                    <th className="p-2.5 border border-slate-400 text-center w-36">Status &amp; Waktu</th>
+                    <th className="p-2.5 border border-slate-400 text-center w-52">Tanda Tangan</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredStudents.map((s, idx) => {
-                    const attendanceStatus = getStudentAttendanceStatus(s);
-                    const cleanNisn = String(s.nisn || s.nopdkt || '-').replace(/^'+/, '');
+                    const attendance = getStudentAttendanceInfo(s);
+                    const cleanNisn = String(s.nisn || s.nopdkt || s.nis || '-').replace(/^'+/, '');
+                    const isOddRow = idx % 2 === 0;
                     return (
-                      <tr key={s.id || idx} className="hover:bg-slate-50/70">
-                        <td className="p-2.5 border border-slate-300 text-center tabular-nums">{idx + 1}</td>
-                        <td className="p-2.5 border border-slate-300 font-mono tabular-nums">{cleanNisn}</td>
-                        <td className="p-2.5 border border-slate-300 font-semibold text-slate-900">{s.name || s.nama}</td>
-                        <td className="p-2.5 border border-slate-300">{formatClassLabel(s.class || s.kelas || '-', true)}</td>
-                        <td className="p-2.5 border border-slate-300 text-center">
+                      <tr key={s.id || idx} className="hover:bg-slate-50/70 break-inside-avoid">
+                        <td className="p-2 border border-slate-400 text-center tabular-nums font-medium">{idx + 1}</td>
+                        <td className="p-2 border border-slate-400 font-mono tabular-nums text-[11px]">{cleanNisn}</td>
+                        <td className="p-2 border border-slate-400 font-semibold text-slate-900">{s.name || s.nama}</td>
+                        <td className="p-2 border border-slate-400 text-slate-700">
+                          {formatClassLabel(s.class || s.kelas || '-', true)}
+                        </td>
+                        <td className="p-2 border border-slate-400 text-center">
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                              attendanceStatus.includes('Selesai')
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : attendanceStatus.includes('Online')
-                                  ? 'bg-blue-50 text-blue-700'
-                                  : 'text-slate-400'
+                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold ${
+                              attendance.type === 'selesai'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 print:border-none print:bg-transparent print:text-slate-900'
+                                : attendance.type === 'online'
+                                  ? 'bg-blue-50 text-blue-700 border border-blue-200 print:border-none print:bg-transparent print:text-slate-900'
+                                  : 'text-slate-400 print:text-slate-600'
                             }`}
                           >
-                            {attendanceStatus}
+                            {attendance.label}
                           </span>
+                          {attendance.waktu && attendance.waktu !== '-' && (
+                            <div className="text-[9px] text-slate-500 font-mono mt-0.5">{attendance.waktu}</div>
+                          )}
                         </td>
-                        <td className="p-2.5 border border-slate-300 text-[11px] text-slate-500 font-mono">
-                          {idx % 2 === 0 ? `${idx + 1}. ....................` : `\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0${idx + 1}. ....................`}
+                        <td className="p-2 border border-slate-400 text-[11px] text-slate-700 font-mono align-middle">
+                          <div className="min-h-[28px] grid grid-cols-2 items-center gap-2">
+                            <span className={isOddRow ? 'text-left' : 'invisible'}>
+                              {idx + 1}. ..............
+                            </span>
+                            <span className={!isOddRow ? 'text-left' : 'invisible'}>
+                              {idx + 1}. ..............
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -667,17 +926,31 @@ export default function DokumenUjianTab({ docMode, setDocMode, ujianList }: Doku
             </div>
           )}
 
-          {/* Print Signature Footer */}
-          <div className="grid grid-cols-2 gap-6 pt-4 text-xs text-slate-900">
+          {/* Print Summary & Signature Footer */}
+          <div className="grid grid-cols-2 gap-6 pt-4 text-xs text-slate-900 break-inside-avoid">
             <div className="space-y-12">
-              <p>Pengawas Ruang / Proktor</p>
               <div>
-                <p className="font-bold underline">( ............................................ )</p>
-                <p className="text-[10px] text-slate-500 font-mono">NIP. -</p>
+                <p className="text-[11px] text-slate-500 mb-1">
+                  Rekap: {attendanceSummary.hadir} Hadir / {attendanceSummary.belum} Belum Hadir
+                </p>
+                <p>Pengawas Ruang / Proktor</p>
+              </div>
+              <div>
+                <p className="font-bold underline">
+                  {selectedSessionMeta ? selectedSessionMeta.proktor : '( ............................................ )'}
+                </p>
+                <p className="text-[10px] text-slate-500 font-mono">
+                  NIP. {selectedSessionMeta ? selectedSessionMeta.proktorNip : '-'}
+                </p>
               </div>
             </div>
-            <div className="space-y-12">
-              <p>Mengetahui, Kepala Sekolah</p>
+            <div className="space-y-12 text-right sm:text-left">
+              <div>
+                <p className="text-[11px] text-slate-600 mb-1">
+                  {settings.city || 'Jakarta'}, {formattedToday}
+                </p>
+                <p>Mengetahui, Kepala Sekolah</p>
+              </div>
               <div>
                 <p className="font-bold underline">{settings.headmasterName || 'Kepala Sekolah'}</p>
                 <p className="text-[10px] text-slate-500 font-mono">NIP. {settings.headmasterNip || '-'}</p>
